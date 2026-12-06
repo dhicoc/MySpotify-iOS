@@ -7,6 +7,8 @@ struct SettingsView: View {
     @State private var isSigningOut = false
     @State private var isClearHistoryConfirmationPresented = false
     @State private var artworkCacheSize = 0
+    @State private var proxy = UserDefaults.standard.string(forKey: NetworkSettings.key) ?? ""
+    @State private var proxyMessage: String?
 
     var body: some View {
         @Bindable var preferences = model.preferences
@@ -48,6 +50,24 @@ struct SettingsView: View {
                 Button("清除本机播放记录", role: .destructive) {
                     isClearHistoryConfirmationPresented = true
                 }
+            }
+
+            Section("网络代理") {
+                TextField("http://主机:端口 或 socks5://主机:端口", text: $proxy)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("应用代理") {
+                    let value = proxy.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard value.isEmpty || NetworkSettings.proxy(for: value) != nil else {
+                        proxyMessage = "请输入带端口的 HTTP、HTTPS 或 SOCKS5 地址。"
+                        return
+                    }
+                    NetworkSettings.applyProxy(value)
+                    webPlayer.applyProxy()
+                    proxyMessage = value.isEmpty ? "已恢复系统代理设置。" : "已更新应用代理。"
+                }
+                if let proxyMessage { Text(proxyMessage).font(.caption).foregroundStyle(.secondary) }
             }
 
             Section("Spotify Web Player") {

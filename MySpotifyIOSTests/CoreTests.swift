@@ -38,6 +38,34 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(items[0].durationMilliseconds, 180_000)
     }
 
+    func testPlaylistItemsKeepOccurrenceUIDAndDuration() throws {
+        let data = Data("""
+        {"items":[
+          {"uri":"spotify:track:abc","name":"Song"},
+          {"uid":"first","itemV2":{"data":{"uri":"spotify:track:abc","name":"Song","trackDuration":{"totalMilliseconds":192000}}}},
+          {"uid":"second","itemV2":{"data":{"uri":"spotify:track:abc","name":"Song","trackDuration":{"totalMilliseconds":192000}}}}
+        ]}
+        """.utf8)
+        let json = try JSONDecoder().decode(JSONValue.self, from: data)
+        let tracks = SpotifyJSONMapper.mediaItems(from: json)
+        XCTAssertEqual(tracks.map(\.id), ["spotify:track:abc#first", "spotify:track:abc#second"])
+        XCTAssertEqual(tracks.first?.durationMilliseconds, 192_000)
+    }
+
+    @MainActor
+    func testTranscriptUsesUnicodeScalarCountsAndSectionTime() throws {
+        let data = Data("""
+        {"section":[{"startMs":1000,"text":{"sentence":{"startMs":0,"text":"你 好！","highlight":[
+          {"startMs":1000,"numChars":2},{"startMs":1450,"numChars":2}
+        ]}}}]}
+        """.utf8)
+        let service = LyricsService(api: SpotifyAPIClient(session: SpotifySession()))
+        let line = try XCTUnwrap(service.parseTranscript(data).first)
+        XCTAssertEqual(line.time, 1)
+        XCTAssertEqual(line.words.map(\.text), ["你 ", "好！"])
+        XCTAssertEqual(line.words.map(\.time), [1, 1.45])
+    }
+
     func testItemKindUsesSpotifyURI() {
         XCTAssertEqual(SpotifyItemKind(uri: "spotify:track:1"), .track)
         XCTAssertEqual(SpotifyItemKind(uri: "spotify:episode:1"), .episode)

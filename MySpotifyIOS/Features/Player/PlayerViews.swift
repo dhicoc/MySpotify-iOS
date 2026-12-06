@@ -1,3 +1,4 @@
+import AVKit
 import SwiftUI
 
 struct MiniPlayerView: View {
@@ -55,6 +56,7 @@ struct NowPlayingView: View {
     enum PlayerPane: String, CaseIterable, Identifiable {
         case lyrics = "歌词"
         case queue = "队列"
+        case stage = "舞台"
         var id: String { rawValue }
     }
 
@@ -80,6 +82,7 @@ struct NowPlayingView: View {
                         switch pane {
                         case .lyrics: LyricsView()
                         case .queue: QueueView()
+                        case .stage: LyricsView(stage: true)
                         }
                     }
                     .padding(.vertical, 18)
@@ -209,6 +212,11 @@ struct LyricsView: View {
     @Environment(AppModel.self) private var model
     @State private var lines: [LyricsLine] = []
     @State private var isLoading = false
+    let stage: Bool
+
+    init(stage: Bool = false) {
+        self.stage = stage
+    }
 
     private var currentIndex: Int? {
         lines.lastIndex { $0.isTimed && $0.time <= model.playback.position + 0.1 }
@@ -221,6 +229,25 @@ struct LyricsView: View {
             } else if lines.isEmpty {
                 ContentUnavailableView(model.playback.current?.kind == .episode ? "暂无逐字稿" : "暂无歌词", systemImage: "quote.bubble")
                     .frame(maxWidth: .infinity)
+            } else if stage {
+                let index = currentIndex ?? 0
+                let line = lines[index]
+                VStack(spacing: 16) {
+                    Text(lineText(line, isCurrent: true))
+                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                        .multilineTextAlignment(.center)
+                        .contentTransition(.opacity)
+                    if model.preferences.showTranslations, let translation = line.translation {
+                        Text(translation).font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    }
+                    if let next = lines[safe: index + 1] {
+                        Text(next.text).font(.headline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    }
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, minHeight: 220)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                .padding(.horizontal)
             } else {
                 ScrollViewReader { proxy in
                     LazyVStack(alignment: .leading, spacing: 18) {
@@ -334,6 +361,13 @@ struct DevicesView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("系统音频输出") {
+                    HStack {
+                        Text("AirPlay")
+                        Spacer()
+                        AirPlayPicker().frame(width: 42, height: 42)
+                    }
+                }
                 if isLoading {
                     ProgressView("正在查找设备…")
                 } else if let errorMessage {
@@ -409,9 +443,9 @@ struct DevicesView: View {
                 Button(status.shuffle_state ? "关闭随机" : "打开随机") {
                     send(.shuffle(!status.shuffle_state), to: id)
                 }
-                ForEach([("off", "关闭循环"), ("context", "列表循环"), ("track", "单曲循环")], id: \.0) { option in
-                    Button(option.1) { send(.repeatMode(option.0), to: id) }
-                }
+                Button("关闭循环") { send(.repeatMode("off"), to: id) }
+                Button("列表循环") { send(.repeatMode("context"), to: id) }
+                Button("单曲循环") { send(.repeatMode("track"), to: id) }
             }
             if let time = status.progress_ms, let length = status.item?.duration_ms, length > 0 {
                 RemoteSlider(label: "进度", value: min(time, length), maximum: length) { send(.seek($0), to: id) }
@@ -460,6 +494,17 @@ struct DevicesView: View {
         default: "airplayaudio"
         }
     }
+}
+
+private struct AirPlayPicker: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.tintColor = .label
+        view.accessibilityLabel = "AirPlay 输出设备"
+        return view
+    }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
 private struct RemoteSlider: View {

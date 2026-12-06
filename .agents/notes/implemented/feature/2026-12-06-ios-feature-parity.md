@@ -12,6 +12,8 @@ Status: implemented
 
 歌单排序依赖 Spotify 的曲目 UID，避免同曲目多次出现时移动错误的记录。封面下载通过专用 URLCache 执行缓存限额，网页播放质量由 Web Player 管理。
 
+自定义代理由 `NetworkSettings` 提供给应用的 URLSession 和 WebKit 数据存储。新请求使用更新后的代理，已进行的 URLSession 请求完成后释放旧会话。系统音频输出通过 AirPlay 路由选择器操作。
+
 本笔记补充 [首版架构](../architecture/2026-12-06-ios-native-port.md) 的队列、同步和查询恢复行为。
 
 ## Alternatives considered

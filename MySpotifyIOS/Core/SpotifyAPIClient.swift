@@ -21,7 +21,7 @@ final class SpotifyAPIClient {
     }
 
     private let session: SpotifySession
-    private let urlSession: URLSession
+    private var urlSession: URLSession { NetworkSettings.session }
     private let pathfinderURL = URL(string: "https://api-partner.spotify.com/pathfinder/v2/query")!
     private let spclientURL = URL(string: "https://spclient.wg.spotify.com")!
     private let webAPIURL = URL(string: "https://api.spotify.com/v1")!
@@ -31,12 +31,6 @@ final class SpotifyAPIClient {
 
     init(session: SpotifySession) {
         self.session = session
-        let configuration = URLSessionConfiguration.default
-        configuration.waitsForConnectivity = true
-        configuration.timeoutIntervalForRequest = 30
-        configuration.timeoutIntervalForResource = 60
-        configuration.requestCachePolicy = .useProtocolCachePolicy
-        self.urlSession = URLSession(configuration: configuration)
     }
 
     func home(facet: String = "") async throws -> [ContentSection] {

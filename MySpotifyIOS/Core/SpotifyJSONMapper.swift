@@ -9,7 +9,15 @@ enum SpotifyJSONMapper {
             guard let object = node.objectValue else { continue }
             let sectionItems = object["sectionItems"] ?? object["content"]
             guard let rawItems = sectionItems?["items"]?.arrayValue else { continue }
-            let items = unique(rawItems.flatMap { mediaItems(from: $0) })
+            let items = unique(rawItems.compactMap { row in
+                if let uri = row["uri"]?.stringValue, uri.hasPrefix("spotify:page:"),
+                   let card = row["content"]?["data"]?["data"]?["cardRepresentation"],
+                   let name = card.firstString(at: [["title", "transformedLabel"]]) {
+                    return MediaItem(uri: uri, name: name, imageURL: bestImageURL(in: card),
+                                     accentHex: card.firstString(at: [["backgroundColor", "hex"]]))
+                }
+                return row["content"]?["data"].flatMap(mediaItem) ?? mediaItem(from: row)
+            })
             guard !items.isEmpty else { continue }
             let title = node.firstString(at: [
                 ["data", "title", "transformedLabel"],
@@ -46,7 +54,7 @@ enum SpotifyJSONMapper {
             }
             output.append(item)
         }
-        return output
+        return output.filter { $0.uid != nil || !wrappedURIs.contains($0.uri) }
     }
 
     static func unique(_ items: [MediaItem]) -> [MediaItem] {
@@ -81,8 +89,10 @@ enum SpotifyJSONMapper {
                 return item
             }
         }
-        let uri = directURI
-        guard let uri, uri.hasPrefix("spotify:") else { return nil }
+        if directURI == nil, let data = object["data"] {
+            return mediaItem(from: data)
+        }
+        guard let uri = directURI, uri.hasPrefix("spotify:") else { return nil }
 
         let kind = SpotifyItemKind(uri: uri)
         guard kind != .unknown && kind != .section else { return nil }

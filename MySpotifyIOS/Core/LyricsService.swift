@@ -59,7 +59,7 @@ final class LyricsService {
         ].filter { $0.value != nil }
         var request = URLRequest(url: components.url!)
         request.setValue("MySpotify-iOS/0.1", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await NetworkSettings.session.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { return [] }
         struct Reply: Decodable { let syncedLyrics: String?; let plainLyrics: String? }
         let reply = try JSONDecoder().decode(Reply.self, from: data)
@@ -78,7 +78,7 @@ final class LyricsService {
         ]
         var request = URLRequest(url: search.url!)
         request.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await NetworkSettings.session.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { return [] }
         let root = try JSONDecoder().decode(JSONValue.self, from: data)
         let title = normalized(track.name)
@@ -97,7 +97,7 @@ final class LyricsService {
             URLQueryItem(name: "kv", value: "1"),
             URLQueryItem(name: "tv", value: "-1")
         ]
-        let (lyricData, lyricResponse) = try await URLSession.shared.data(from: lyricURL.url!)
+        let (lyricData, lyricResponse) = try await NetworkSettings.session.data(from: lyricURL.url!)
         guard (lyricResponse as? HTTPURLResponse)?.statusCode == 200 else { return [] }
         let lyricRoot = try JSONDecoder().decode(JSONValue.self, from: lyricData)
         if lyricRoot["pureMusic"]?.boolValue == true { return [] }

@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import Network
 import WebKit
 
 @MainActor
@@ -22,6 +23,7 @@ final class WebPlayerBridge: NSObject, ObservableObject {
         let controller = WKUserContentController()
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
+        configuration.websiteDataStore.proxyConfigurations = NetworkSettings.proxies
         configuration.userContentController = controller
         configuration.allowsInlineMediaPlayback = true
         configuration.allowsPictureInPictureMediaPlayback = true
@@ -61,6 +63,10 @@ final class WebPlayerBridge: NSObject, ObservableObject {
         pendingPlaybackURI = nil
         webView.stopLoading()
         webView.loadHTMLString("", baseURL: nil)
+    }
+
+    func applyProxy() {
+        webView.configuration.websiteDataStore.proxyConfigurations = NetworkSettings.proxies
     }
 
     func play(uri: String) {
