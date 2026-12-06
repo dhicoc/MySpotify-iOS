@@ -49,7 +49,7 @@ struct AppRootView: View {
             }
         }
         .tint(Color.accentColor)
-        .sheet(isPresented: loginBinding, onDismiss: { webPlayer.loadWebPlayer() }) {
+        .sheet(isPresented: loginBinding) {
             SpotifyLoginView()
                 .environment(model)
                 .environmentObject(webPlayer)
@@ -65,8 +65,9 @@ struct AppRootView: View {
                 .environment(model)
                 .environmentObject(webPlayer)
         }
-        .fullScreenCover(isPresented: $isWebPlayerPresented, onDismiss: { webPlayer.loadWebPlayer() }) {
+        .fullScreenCover(isPresented: $isWebPlayerPresented) {
             WebPlayerFullscreenView()
+                .environment(model)
                 .environmentObject(webPlayer)
         }
         .alert("MySpotify", isPresented: errorBinding) {
@@ -117,6 +118,12 @@ private extension View {
                 RecentView(path: path)
             case .stats:
                 ListeningStatsView()
+            case .dailyMix:
+                DailyMixView(path: path)
+            case .homeSection(let uri, let title):
+                HomeSectionView(uri: uri, title: title, path: path)
+            case .recognition:
+                RecognitionView(path: path)
             }
         }
     }

@@ -39,23 +39,92 @@ struct SpotifyLoginView: View {
 
 struct WebPlayerFullscreenView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
     @EnvironmentObject private var webPlayer: WebPlayerBridge
+    @State private var subtitles: [LyricsLine] = []
+    @State private var showsSubtitles = false
+    @State private var message: String?
+    @AppStorage("videoSubtitleOffsets") private var offsetsData = Data()
+
+    private var offsets: [String: Double] {
+        (try? JSONDecoder().decode([String: Double].self, from: offsetsData)) ?? [:]
+    }
+
+    private var offset: Double {
+        model.playback.current.flatMap { offsets[$0.uri] } ?? 0
+    }
+
+    private var subtitle: LyricsLine? {
+        subtitles.last { $0.isTimed && $0.time <= model.playback.position + offset }
+    }
 
     var body: some View {
         NavigationStack {
             WebPlayerContainer(webView: webPlayer.webView)
                 .ignoresSafeArea(edges: .bottom)
-                .navigationTitle("播放器 / MV")
+                .overlay(alignment: .bottom) {
+                    if showsSubtitles, let subtitle, !subtitle.text.isEmpty {
+                        VStack(spacing: 4) {
+                            Text(subtitle.text).bold()
+                            if model.preferences.showTranslations, let translation = subtitle.translation {
+                                Text(translation).font(.caption)
+                            }
+                        }
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.white)
+                        .padding(8)
+                        .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 8))
+                        .padding(.horizontal)
+                        .padding(.bottom, 92)
+                        .allowsHitTesting(false)
+                    }
+                }
+                .navigationTitle("Spotify 网页播放器")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         Button("完成") { dismiss() }
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button { webPlayer.webView.reload() } label: { Image(systemName: "arrow.clockwise") }
+                        Menu {
+                            Button("切换到视频") { switchMedia(true) }
+                            Button("切换到音频") { switchMedia(false) }
+                            Toggle("显示字幕", isOn: $showsSubtitles)
+                            if showsSubtitles, model.playback.current != nil {
+                                Button("字幕提前 0.5 秒") { setOffset(offset + 0.5) }
+                                Button("字幕延后 0.5 秒") { setOffset(offset - 0.5) }
+                                Button("重置字幕偏移") { setOffset(0) }
+                            }
+                        } label: { Image(systemName: "ellipsis.circle") }
                     }
                 }
         }
+        .task(id: showsSubtitles ? model.playback.current?.uri : nil) {
+            subtitles = []
+            guard showsSubtitles, let current = model.playback.current else { return }
+            let result = await model.lyrics.lyrics(for: current)
+            if !Task.isCancelled { subtitles = result }
+        }
+        .alert("播放模式", isPresented: Binding(
+            get: { message != nil }, set: { if !$0 { message = nil } }
+        )) {
+            Button("确定") { message = nil }
+        } message: { Text(message ?? "") }
+    }
+
+    private func switchMedia(_ video: Bool) {
+        Task {
+            if !(await webPlayer.switchMedia(toVideo: video)) {
+                message = "当前 Spotify 页面没有提供这个切换选项。"
+            }
+        }
+    }
+
+    private func setOffset(_ value: Double) {
+        guard let uri = model.playback.current?.uri else { return }
+        var values = offsets
+        values[uri] = value
+        if let data = try? JSONEncoder().encode(values) { offsetsData = data }
     }
 }
 

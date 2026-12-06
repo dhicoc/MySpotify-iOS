@@ -25,6 +25,9 @@ final class SpotifyAPIClient {
     private let pathfinderURL = URL(string: "https://api-partner.spotify.com/pathfinder/v2/query")!
     private let spclientURL = URL(string: "https://spclient.wg.spotify.com")!
     private let webAPIURL = URL(string: "https://api.spotify.com/v1")!
+    private var refreshedHashes = UserDefaults.standard.dictionary(forKey: "spotifyOperationHashes") as? [String: String] ?? [:]
+    private var lastHashRefresh = Date.distantPast
+    private var hashRefresh: Task<[String: String], Error>?
 
     init(session: SpotifySession) {
         self.session = session
@@ -32,7 +35,7 @@ final class SpotifyAPIClient {
         configuration.waitsForConnectivity = true
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 60
-        configuration.requestCachePolicy = .returnCacheDataElseLoad
+        configuration.requestCachePolicy = .useProtocolCachePolicy
         self.urlSession = URLSession(configuration: configuration)
     }
 
@@ -56,14 +59,50 @@ final class SpotifyAPIClient {
         return SpotifyJSONMapper.sections(from: data, fallbackTitle: "浏览全部")
     }
 
-    func category(uri: String) async throws -> [ContentSection] {
+    func category(uri: String, limit: Int = 50) async throws -> [ContentSection] {
         let data = try await query("browsePage", variables: [
             "uri": uri,
             "pagePagination": ["offset": 0, "limit": 10],
-            "sectionPagination": ["offset": 0, "limit": 50],
+            "sectionPagination": ["offset": 0, "limit": limit],
             "browseEndUserIntegration": "INTEGRATION_WEB_PLAYER"
         ])
         return SpotifyJSONMapper.sections(from: data, fallbackTitle: "分类")
+    }
+
+    func homeSection(uri: String) async throws -> [MediaItem] {
+        var offset = 0
+        var items: [MediaItem] = []
+        while offset < 100 {
+            let data = try await query("homeSection", variables: [
+                "uri": uri, "timeZone": TimeZone.current.identifier, "sp_t": "",
+                "sectionItemsOffset": offset, "sectionItemsLimit": 20,
+                "homeEndUserIntegration": "INTEGRATION_WEB_PLAYER",
+                "includeHomeChapterVideoCards": false, "includeEpisodeContentRatingsV2": false
+            ])
+            guard let page = data["homeSections"]?["sections"]?.arrayValue?.first?["sectionItems"] else { break }
+            items += SpotifyJSONMapper.sections(from: data, fallbackTitle: "").flatMap(\.items)
+            guard let next = page["pagingInfo"]?["nextOffset"]?.intValue, next > offset else { break }
+            offset = next
+        }
+        return SpotifyJSONMapper.unique(items)
+    }
+
+    func dailyMix() async throws -> MediaItem? {
+        let homeSections = try await home()
+        let homeItems = homeSections.flatMap(\.items)
+        func isDailyMix(_ item: MediaItem) -> Bool {
+            item.uri.hasPrefix("spotify:playlist:37i9dQZF1E3")
+        }
+        if let mix = homeItems.first(where: isDailyMix) { return mix }
+
+        let sections = try await category(uri: "spotify:page:0JQ5DAt0tbjZptfcdMSKl3")
+        return sections.flatMap(\.items).first(where: isDailyMix)
+            ?? homeSections.first { $0.id == "spotify:section:0JQ5DAUnp4wcj0bCb3wh3S" }?.items.first { $0.kind == .playlist }
+    }
+
+    func recommendations(for uri: String) async throws -> [MediaItem] {
+        let data = try await query("internalLinkRecommenderTrack", variables: ["uri": uri, "limit": 20])
+        return SpotifyJSONMapper.mediaItems(from: data).filter { $0.kind == .track && $0.isPlayable && $0.uri != uri }
     }
 
     func search(_ term: String, limit: Int = 30) async throws -> [ContentSection] {
@@ -76,53 +115,66 @@ final class SpotifyAPIClient {
             "includePreReleases": false,
             "includeAuthors": false
         ]
-        let operations = [
-            ("searchTracks", "歌曲"),
-            ("searchArtists", "艺人"),
-            ("searchAlbums", "专辑"),
-            ("searchPlaylists", "歌单"),
-            ("searchPodcasts", "播客")
+        let operations: [(String, String, String, SpotifyItemKind)] = [
+            ("searchTracks", "歌曲", "tracksV2", .track),
+            ("searchArtists", "艺人", "artists", .artist),
+            ("searchAlbums", "专辑", "albumsV2", .album),
+            ("searchPlaylists", "歌单", "playlists", .playlist),
+            ("searchPodcasts", "播客", "podcasts", .show)
         ]
         var sections: [ContentSection] = []
-        for (operation, title) in operations {
-            let data = try await query(operation, variables: variables)
-            let items = SpotifyJSONMapper.mediaItems(from: data)
-            if !items.isEmpty {
-                sections.append(ContentSection(id: operation, title: title, items: items, totalCount: items.count))
+        var failed: [Error] = []
+        for (operation, title, key, kind) in operations {
+            try Task.checkCancellation()
+            do {
+                let data = try await query(operation, variables: variables)
+                let root = data["searchV2"]?[key]
+                let items = SpotifyJSONMapper.mediaItems(from: root ?? data).filter { $0.kind == kind }
+                if !items.isEmpty {
+                    sections.append(ContentSection(id: operation, title: title, items: items, totalCount: items.count))
+                }
+            } catch {
+                failed.append(error)
             }
         }
+        if failed.count == operations.count { throw failed[0] }
         return sections
     }
 
     func library() async throws -> [ContentSection] {
-        let data = try await query("libraryV3", variables: [
-            "filters": [],
-            "order": NSNull(),
-            "textFilter": "",
-            "features": ["LIKED_SONGS"],
-            "limit": 100,
-            "offset": 0,
-            "flatten": true,
-            "expandedFolders": [],
-            "folderUri": NSNull(),
-            "includeFoldersWhenFlattening": false
-        ])
-        let all = SpotifyJSONMapper.mediaItems(from: data)
+        var all: [MediaItem] = []
+        var offset = 0
+        while true {
+            let data = try await query("libraryV3", variables: [
+                "filters": [], "order": NSNull(), "textFilter": "", "features": ["LIKED_SONGS"],
+                "limit": 50, "offset": offset, "flatten": true, "expandedFolders": [],
+                "folderUri": NSNull(), "includeFoldersWhenFlattening": false
+            ])
+            guard let page = data["me"]?["libraryV3"],
+                  let rows = page["items"]?.arrayValue else { throw APIError.invalidResponse }
+            all += rows.compactMap { row in
+                row["item"]?["data"].flatMap(SpotifyJSONMapper.mediaItem)
+            }
+            offset += rows.count
+            if rows.isEmpty || offset >= (page["totalCount"]?.intValue ?? offset) { break }
+        }
+        all = SpotifyJSONMapper.unique(all)
         let playlists = all.filter { [.playlist, .album, .show].contains($0.kind) }
         let artists = all.filter { $0.kind == .artist }
+        let liked = MediaItem(uri: "spotify:collection:tracks", name: "已点赞的歌曲", kind: .playlist)
         return [
-            ContentSection(id: "library-lists", title: "歌单、专辑和播客", items: playlists, totalCount: playlists.count),
+            ContentSection(id: "library-lists", title: "歌单、专辑和播客", items: [liked] + playlists.filter { $0.uri != liked.uri }, totalCount: playlists.count),
             ContentSection(id: "library-artists", title: "关注的艺人", items: artists, totalCount: artists.count)
         ].filter { !$0.items.isEmpty }
     }
 
-    func likedSongs(limit: Int = 200) async throws -> [MediaItem] {
+    func likedSongs() async throws -> [MediaItem] {
         var output: [MediaItem] = []
         var offset = 0
-        while offset < limit {
-            let data = try await query("fetchLibraryTracks", variables: ["offset": offset, "limit": min(50, limit - offset)])
-            let page = SpotifyJSONMapper.mediaItems(from: data).filter { $0.kind == .track }
-            output.append(contentsOf: page)
+        while true {
+            let data = try await query("fetchLibraryTracks", variables: ["offset": offset, "limit": 50])
+            guard let page = data["me"]?["library"]?["tracks"]?["items"]?.arrayValue else { throw APIError.invalidResponse }
+            output += page.flatMap { SpotifyJSONMapper.mediaItems(from: $0) }.filter { $0.kind == .track }
             if page.count < 50 { break }
             offset += page.count
         }
@@ -130,6 +182,10 @@ final class SpotifyAPIClient {
     }
 
     func detail(for item: MediaItem) async throws -> [ContentSection] {
+        if [.playlist, .album, .show].contains(item.kind), item.uri != "spotify:collection:tracks" {
+            let tracks = try await collectionItems(item)
+            return [ContentSection(id: item.uri, title: item.name, items: tracks, totalCount: tracks.count)]
+        }
         let operation: String
         let variables: [String: Any]
         switch item.kind {
@@ -160,20 +216,96 @@ final class SpotifyAPIClient {
             return []
         }
         let data = try await query(operation, variables: variables)
-        var sections = SpotifyJSONMapper.sections(from: data, fallbackTitle: item.name)
-        if item.kind == .show {
-            let episodes = try await query("queryPodcastEpisodes", variables: [
-                "uri": item.uri,
-                "offset": 0,
-                "limit": 100,
-                "includeEpisodeContentRatingsV2": false
-            ])
-            let items = SpotifyJSONMapper.mediaItems(from: episodes).filter { $0.kind == .episode }
-            if !items.isEmpty {
-                sections.append(ContentSection(id: item.uri + ":episodes", title: "节目", items: items, totalCount: items.count))
+        if item.kind == .artist, let artist = data["artistUnion"] {
+            let discography = artist["discography"]
+            let groups: [(String, String, JSONValue?, SpotifyItemKind)] = [
+                ("top", "热门歌曲", discography?["topTracks"], .track),
+                ("popular", "热门发行", discography?["popularReleasesAlbums"], .album),
+                ("albums", "专辑", discography?["albums"], .album),
+                ("singles", "单曲与 EP", discography?["singles"], .album),
+                ("compilations", "合辑", discography?["compilations"], .album),
+                ("related", "相似艺人", artist["relatedContent"]?["relatedArtists"], .artist)
+            ]
+            return groups.compactMap { id, title, value, kind in
+                guard let value else { return nil }
+                let items = SpotifyJSONMapper.mediaItems(from: value).filter { $0.kind == kind }
+                return items.isEmpty ? nil : ContentSection(id: id, title: title, items: items, totalCount: items.count)
             }
         }
-        return sections
+        if item.kind == .track {
+            let results = (try? await recommendations(for: item.uri)) ?? []
+            return results.isEmpty ? [] : [ContentSection(id: "similar", title: "相似歌曲", items: results, totalCount: results.count)]
+        }
+        return SpotifyJSONMapper.sections(from: data, fallbackTitle: item.name)
+    }
+
+    private func collectionItems(_ collection: MediaItem) async throws -> [MediaItem] {
+        var offset = 0
+        var items: [MediaItem] = []
+        while true {
+            var variables: [String: Any] = ["uri": collection.uri, "offset": offset, "limit": 50]
+            let container: JSONValue?
+            switch collection.kind {
+            case .album:
+                variables["locale"] = ""
+                let data = try await query("getAlbum", variables: variables)
+                container = data["albumUnion"]?["tracksV2"]
+            case .show:
+                variables["includeEpisodeContentRatingsV2"] = false
+                let data = try await query("queryPodcastEpisodes", variables: variables)
+                container = data["podcastUnionV2"]?["episodesV2"]
+            default:
+                variables["enableWatchFeedEntrypoint"] = false
+                let data = try await query("fetchPlaylist", variables: variables)
+                container = data["playlistV2"]?["content"]
+            }
+            guard let rows = container?["items"]?.arrayValue else { throw APIError.invalidResponse }
+            items += rows.compactMap { row -> MediaItem? in
+                let entity: JSONValue?
+                switch collection.kind {
+                case .album: entity = row["track"]
+                case .show: entity = row["entity"]?["data"]
+                default: entity = row["itemV2"]?["data"]
+                }
+                guard let entity else { return nil }
+                var item = SpotifyJSONMapper.mediaItem(from: entity)
+                if item == nil, collection.kind == .show, let uri = row["entity"]?["_uri"]?.stringValue,
+                   var values = entity.objectValue {
+                    values["uri"] = .string(uri)
+                    item = SpotifyJSONMapper.mediaItem(from: .object(values))
+                }
+                guard var item, item.kind == .track || item.kind == .episode else { return nil }
+                item.uid = row["uid"]?.stringValue
+                item.imageURL = item.imageURL ?? collection.imageURL
+                if item.subtitle.isEmpty { item.subtitle = collection.subtitle }
+                return item
+            }
+            offset += rows.count
+            if rows.isEmpty || offset >= (container?["totalCount"]?.intValue ?? offset) { break }
+        }
+        return items
+    }
+
+    func credits(for uri: String) async throws -> [TrackCredit] {
+        var credits: [TrackCredit] = []
+        var seen = Set<String>()
+        for offset in stride(from: 0, to: 1_000, by: 100) {
+            let data = try await query("queryTrackCreditsGroupedModal", variables: [
+                "trackUri": uri, "contributorsLimit": 100, "contributorsOffset": offset
+            ])
+            let page = data["trackUnion"]?["creditsTrait"]?["contributors"]?["items"]?.arrayValue ?? []
+            for row in page {
+                guard let name = row["name"]?.stringValue else { continue }
+                let credit = TrackCredit(
+                    name: name, role: row["role"]?.stringValue ?? "",
+                    group: row["roleGroup"]?["name"]?.stringValue ?? "制作人员",
+                    artistURI: row["uri"]?.stringValue
+                )
+                if seen.insert(credit.id).inserted { credits.append(credit) }
+            }
+            if page.count < 100 { break }
+        }
+        return credits
     }
 
     func profile() async throws -> SpotifyProfile {
@@ -240,6 +372,16 @@ final class SpotifyAPIClient {
         _ = try await query("removeFromPlaylist", variables: ["playlistUri": playlistURI, "uids": [uid]])
     }
 
+    func move(uid: String, in playlistURI: String, after predecessor: String?) async throws {
+        let position: [String: Any] = [
+            "moveType": predecessor == nil ? "TOP_OF_PLAYLIST" : "AFTER_UID",
+            "fromUid": predecessor as Any? ?? NSNull()
+        ]
+        _ = try await query("moveItemsInPlaylist", variables: [
+            "playlistUri": playlistURI, "uids": [uid], "newPosition": position
+        ])
+    }
+
     func createPlaylist(user: String, name: String) async throws -> String {
         let payload: [String: Any] = ["ops": [[
             "kind": "UPDATE_LIST_ATTRIBUTES",
@@ -301,6 +443,13 @@ final class SpotifyAPIClient {
         )
     }
 
+    func transcript(episodeID: String) async throws -> Data {
+        try await request(
+            url: spclientURL.appending(path: "transcript-read-along/v2/episode/\(episodeID)"),
+            method: "GET"
+        )
+    }
+
     func devices() async throws -> [SpotifyDevice] {
         let data = try await request(url: webAPIURL.appending(path: "me/player/devices"), method: "GET")
         struct Response: Decodable { let devices: [SpotifyDevice] }
@@ -313,6 +462,45 @@ final class SpotifyAPIClient {
             method: "PUT",
             json: ["device_ids": [deviceID], "play": true],
             acceptedStatusCodes: [200, 202, 204]
+        )
+    }
+
+    enum RemoteCommand {
+        case play, pause, next, previous, seek(Int), volume(Int), shuffle(Bool), repeatMode(String)
+    }
+
+    func currentPlayback() async throws -> RemotePlayback? {
+        let data = try await request(
+            url: webAPIURL.appending(path: "me/player"), method: "GET", acceptedStatusCodes: [200, 204]
+        )
+        return data.isEmpty ? nil : try JSONDecoder().decode(RemotePlayback.self, from: data)
+    }
+
+    func remoteControl(_ command: RemoteCommand, deviceID: String) async throws {
+        var parameters = [URLQueryItem(name: "device_id", value: deviceID)]
+        let endpoint: String
+        let method: String
+        switch command {
+        case .play: (endpoint, method) = ("play", "PUT")
+        case .pause: (endpoint, method) = ("pause", "PUT")
+        case .next: (endpoint, method) = ("next", "POST")
+        case .previous: (endpoint, method) = ("previous", "POST")
+        case .seek(let milliseconds):
+            (endpoint, method) = ("seek", "PUT")
+            parameters.append(URLQueryItem(name: "position_ms", value: String(milliseconds)))
+        case .volume(let percent):
+            (endpoint, method) = ("volume", "PUT")
+            parameters.append(URLQueryItem(name: "volume_percent", value: String(percent)))
+        case .shuffle(let enabled):
+            (endpoint, method) = ("shuffle", "PUT")
+            parameters.append(URLQueryItem(name: "state", value: String(enabled)))
+        case .repeatMode(let mode):
+            (endpoint, method) = ("repeat", "PUT")
+            parameters.append(URLQueryItem(name: "state", value: mode))
+        }
+        _ = try await request(
+            url: webAPIURL.appending(path: "me/player/\(endpoint)").addingQueryItems(parameters),
+            method: method, acceptedStatusCodes: [200, 202, 204]
         )
     }
 
@@ -329,7 +517,26 @@ final class SpotifyAPIClient {
     }
 
     func query(_ operation: String, variables: [String: Any]) async throws -> JSONValue {
-        guard let hash = Self.operationHashes[operation] else { throw APIError.missingOperation(operation) }
+        guard let defaultHash = Self.operationHashes[operation] else { throw APIError.missingOperation(operation) }
+        let hash = refreshedHashes[operation] ?? defaultHash
+        do {
+            return try await executeQuery(operation, hash: hash, variables: variables)
+        } catch {
+            if Task.isCancelled { throw error }
+            let stale: Bool
+            switch error {
+            case APIError.status(412, _): stale = true
+            case APIError.graphql(let message):
+                stale = message.localizedCaseInsensitiveContains("PersistedQueryNotFound")
+                    || message.localizedCaseInsensitiveContains("Invalid query hash")
+            default: stale = false
+            }
+            guard stale, let updated = await refreshHash(operation, replacing: hash), updated != hash else { throw error }
+            return try await executeQuery(operation, hash: updated, variables: variables)
+        }
+    }
+
+    private func executeQuery(_ operation: String, hash: String, variables: [String: Any]) async throws -> JSONValue {
         let payload: [String: Any] = [
             "variables": variables,
             "operationName": operation,
@@ -337,11 +544,85 @@ final class SpotifyAPIClient {
         ]
         let raw = try await request(url: pathfinderURL, method: "POST", json: payload)
         let envelope = try JSONDecoder().decode(GraphQLEnvelope.self, from: raw)
-        if let message = envelope.errors?.first?.message, envelope.data == nil {
+        if let message = envelope.errors?.first?.message,
+           envelope.data?.objectValue?.values.contains(where: { value in
+               if case .null = value { return false }
+               return true
+           }) != true {
             throw APIError.graphql("\(operation)：\(message)")
         }
         guard let data = envelope.data else { throw APIError.invalidResponse }
         return data
+    }
+
+    private func refreshHash(_ operation: String, replacing old: String) async -> String? {
+        if let current = refreshedHashes[operation], current != old { return current }
+        let refresh: Task<[String: String], Error>
+        if let existing = hashRefresh {
+            refresh = existing
+        } else {
+            guard Date().timeIntervalSince(lastHashRefresh) >= 600 else { return nil }
+            lastHashRefresh = Date()
+            refresh = Task { try await fetchOperationHashes() }
+            hashRefresh = refresh
+        }
+        if let found = try? await refresh.value {
+            refreshedHashes.merge(found) { _, new in new }
+            UserDefaults.standard.set(refreshedHashes, forKey: "spotifyOperationHashes")
+        }
+        hashRefresh = nil
+        return refreshedHashes[operation]
+    }
+
+    private func fetchOperationHashes() async throws -> [String: String] {
+        let pageURL = URL(string: "https://open.spotify.com/")!
+        func text(at url: URL) async throws -> String {
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+            request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+            let (data, response) = try await urlSession.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  let text = String(data: data, encoding: .utf8) else { throw APIError.invalidResponse }
+            return text
+        }
+        func matches(_ pattern: String, in string: String) -> [[String]] {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+            let range = NSRange(string.startIndex..., in: string)
+            return regex.matches(in: string, range: range).map { match in
+                (1..<match.numberOfRanges).map {
+                    Range(match.range(at: $0), in: string).map { String(string[$0]) } ?? ""
+                }
+            }
+        }
+        let html = try await text(at: pageURL)
+        let entries = matches(#"<script[^>]+src="([^"]+\.js)""#, in: html)
+        guard let path = entries.last(where: { $0[0].contains("/web-player.") })?.first,
+              let mainURL = URL(string: path, relativeTo: pageURL)?.absoluteURL,
+              mainURL.scheme == "https", let host = mainURL.host,
+              host == "open.spotify.com" || host == "spotifycdn.com" || host.hasSuffix(".spotifycdn.com") else {
+            throw APIError.invalidResponse
+        }
+        let javascript = try await text(at: mainURL)
+        var output: [String: String] = [:]
+        func collect(from string: String) {
+            for fields in matches(#""(\w+)","(?:query|mutation)","([0-9a-f]{64})""#, in: string)
+                where Self.operationHashes[fields[0]] != nil {
+                output[fields[0]] = fields[1]
+            }
+        }
+        collect(from: javascript)
+        let pattern = #"\.u=\w+=>""\+\(\(\{([^}]*)\}\)\[\w+\]\|\|\w+\)\+"\."\+\(\{([^}]*)\}\)\[\w+\]\+"\.js""#
+        if let map = matches(pattern, in: javascript).first {
+            let pair = #"(\d+):"([a-zA-Z0-9_.-]+)""#
+            let names = Dictionary(matches(pair, in: map[0]).map { ($0[0], $0[1]) }, uniquingKeysWith: { _, new in new })
+            let chunks = matches(pair, in: map[1])
+            for chunk in chunks.prefix(24) {
+                if output.count == Self.operationHashes.count { break }
+                let name = names[chunk[0]] ?? chunk[0]
+                let url = mainURL.deletingLastPathComponent().appending(path: "\(name).\(chunk[1]).js")
+                if let script = try? await text(at: url) { collect(from: script) }
+            }
+        }
+        return output
     }
 
     private func request(

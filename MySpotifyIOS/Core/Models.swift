@@ -78,6 +78,8 @@ struct MediaItem: Codable, Hashable, Identifiable {
     var explicit: Bool
     var releaseDate: String?
     var accentHex: String?
+    var ownerUsername: String? = nil
+    var hasVideo: Bool? = nil
 
     var id: String { uid.map { uri + "#" + $0 } ?? uri }
     var spotifyID: String { uri.split(separator: ":").last.map(String.init) ?? uri }
@@ -131,11 +133,18 @@ struct SpotifyProfile: Codable, Hashable {
     var country: String?
 }
 
+struct TimedWord: Codable, Hashable {
+    let time: TimeInterval
+    let text: String
+}
+
 struct LyricsLine: Codable, Hashable, Identifiable {
     let id: UUID
     var time: TimeInterval
     var text: String
     var translation: String?
+    var words: [TimedWord] = []
+    var isTimed = true
 
     init(id: UUID = UUID(), time: TimeInterval, text: String, translation: String? = nil) {
         self.id = id
@@ -146,23 +155,50 @@ struct LyricsLine: Codable, Hashable, Identifiable {
 }
 
 struct SpotifyDevice: Codable, Hashable, Identifiable {
-    let id: String
+    let id: String?
     var name: String
     var type: String
     var isActive: Bool
     var isRestricted: Bool
-    var volumePercent: Int
+    var volumePercent: Int?
+    var supportsVolume: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id, name, type
         case isActive = "is_active"
         case isRestricted = "is_restricted"
         case volumePercent = "volume_percent"
+        case supportsVolume = "supports_volume"
     }
 }
 
+struct TrackCredit: Identifiable {
+    var name: String
+    var role: String
+    var group: String
+    var artistURI: String?
+    var id: String { [group, name, role, artistURI ?? ""].joined(separator: "\u{1f}") }
+}
+
+struct RemotePlayback: Decodable {
+    struct Item: Decodable {
+        struct Artist: Decodable { let name: String }
+        let name: String
+        let artists: [Artist]?
+        let duration_ms: Int
+    }
+    let device: SpotifyDevice
+    let item: Item?
+    let is_playing: Bool
+    let progress_ms: Int?
+    let shuffle_state: Bool
+    let repeat_state: String
+}
+
 struct PlaybackSnapshot: Equatable {
+    var uri: String?
     var isPlaying = false
+    var ended = false
     var position: TimeInterval = 0
     var duration: TimeInterval = 0
     var volume: Double = 1
@@ -175,6 +211,9 @@ enum AppRoute: Hashable {
     case settings
     case recent
     case stats
+    case dailyMix
+    case homeSection(uri: String, title: String)
+    case recognition
 }
 
 extension TimeInterval {

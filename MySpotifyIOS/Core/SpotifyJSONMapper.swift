@@ -65,7 +65,7 @@ enum SpotifyJSONMapper {
         return candidates.max { $0.1 < $1.1 }?.0
     }
 
-    private static func mediaItem(from node: JSONValue) -> MediaItem? {
+    static func mediaItem(from node: JSONValue) -> MediaItem? {
         guard let object = node.objectValue else { return nil }
         let directURI = object["uri"]?.stringValue
             ?? object["_uri"]?.stringValue
@@ -104,6 +104,7 @@ enum SpotifyJSONMapper {
         let subtitle = !artists.isEmpty ? artists.map(\.name).joined(separator: "、") : (owner ?? "")
         let duration = node.firstInt(at: [
             ["duration", "totalMilliseconds"],
+            ["trackDuration", "totalMilliseconds"],
             ["duration", "milliseconds"],
             ["durationMs"],
             ["duration"]
@@ -122,7 +123,7 @@ enum SpotifyJSONMapper {
         let uid = object["uid"]?.stringValue
         let accent = node.firstString(at: [["backgroundColor", "hex"], ["color", "hex"]])
 
-        return MediaItem(
+        var item = MediaItem(
             uri: uri,
             name: name,
             subtitle: subtitle,
@@ -138,6 +139,11 @@ enum SpotifyJSONMapper {
             releaseDate: releaseDate,
             accentHex: accent
         )
+        item.ownerUsername = node.firstString(at: [["ownerV2", "data", "username"], ["owner", "id"]])
+        if let count = object["associationsV3"]?["videoAssociations"]?["totalCount"]?.intValue {
+            item.hasVideo = count > 0
+        }
+        return item
     }
 
     private static func artistSummaries(in root: JSONValue) -> [ArtistSummary] {

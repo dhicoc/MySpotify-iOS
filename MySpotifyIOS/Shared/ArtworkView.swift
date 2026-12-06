@@ -4,19 +4,21 @@ struct ArtworkView: View {
     let url: URL?
     var cornerRadius: CGFloat = 10
     var kind: SpotifyItemKind = .unknown
+    @State private var image: UIImage?
+    @State private var imageURL: URL?
 
     var body: some View {
-        AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
-            switch phase {
-            case .success(let image):
-                image.resizable().scaledToFill()
-            case .failure:
-                placeholder
-            case .empty:
-                ZStack { placeholder; ProgressView().controlSize(.small) }
-            @unknown default:
-                placeholder
-            }
+        Group {
+            if let image, imageURL == url {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else { placeholder }
+        }
+        .task(id: url) {
+            guard let url else { image = nil; imageURL = nil; return }
+            let result = try? await ArtworkCache.shared.image(for: url)
+            guard !Task.isCancelled else { return }
+            image = result
+            imageURL = url
         }
         .clipped()
         .clipShape(RoundedRectangle(cornerRadius: kind == .artist ? 999 : cornerRadius, style: .continuous))
@@ -51,7 +53,10 @@ struct SectionCarousel: View {
             HStack {
                 Text(section.title).font(.title2.bold())
                 Spacer()
-                if section.totalCount > section.items.count {
+                if section.id.hasPrefix("spotify:section:"), section.totalCount > min(20, section.items.count) {
+                    Button("查看全部") { path.append(.homeSection(uri: section.id, title: section.title)) }
+                        .font(.caption)
+                } else if section.totalCount > section.items.count {
                     Text("共 \(section.totalCount) 项").font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -101,6 +106,8 @@ struct TrackRow: View {
     let item: MediaItem
     var context: [MediaItem]
     var playlistURI: String? = nil
+    var onPlaylistChange: (() async -> Void)? = nil
+    var onOpenDetail: (() -> Void)? = nil
     @State private var isAddToPlaylistPresented = false
 
     var body: some View {
@@ -114,6 +121,10 @@ struct TrackRow: View {
                     HStack(spacing: 5) {
                         if item.explicit { Text("E").font(.caption2.bold()).padding(.horizontal, 3).background(.secondary.opacity(0.2), in: RoundedRectangle(cornerRadius: 2)) }
                         Text(item.name).font(.body.weight(.medium)).lineLimit(1)
+                        if item.hasVideo == true {
+                            Text("MV").font(.caption2.bold()).padding(.horizontal, 3)
+                                .background(.secondary.opacity(0.2), in: RoundedRectangle(cornerRadius: 2))
+                        }
                     }
                     Text(item.subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -131,19 +142,30 @@ struct TrackRow: View {
         .buttonStyle(.plain)
         .disabled(!item.playable)
         .contextMenu {
+            if let onOpenDetail {
+                Button(action: onOpenDetail) { Label("查看详情", systemImage: "info.circle") }
+            }
             if item.isPlayable {
                 Button { model.playback.addToQueue(item) } label: { Label("下一首播放", systemImage: "text.insert") }
                 Button { isAddToPlaylistPresented = true } label: { Label("添加到歌单", systemImage: "text.badge.plus") }
             }
             Button {
-                Task { try? await model.api.save(uri: item.uri, saving: true) }
+                Task {
+                    do { try await model.api.save(uri: item.uri, saving: true) }
+                    catch { model.globalError = error.localizedDescription }
+                }
             } label: { Label("收藏", systemImage: "heart") }
             if let url = URL(string: "https://open.spotify.com/\(item.kind.rawValue)/\(item.spotifyID)") {
                 ShareLink(item: url) { Label("分享", systemImage: "square.and.arrow.up") }
             }
             if let playlistURI, let uid = item.uid {
                 Button(role: .destructive) {
-                    Task { try? await model.api.remove(uid: uid, from: playlistURI) }
+                    Task {
+                        do {
+                            try await model.api.remove(uid: uid, from: playlistURI)
+                            await onPlaylistChange?()
+                        } catch { model.globalError = error.localizedDescription }
+                    }
                 } label: { Label("从歌单移除", systemImage: "trash") }
             }
         }
@@ -192,7 +214,11 @@ private struct AddToPlaylistView: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
             .task {
                 let sections = (try? await model.api.library()) ?? []
-                playlists = SpotifyJSONMapper.unique(sections.flatMap(\.items).filter { $0.kind == .playlist && $0.uri != "spotify:collection:tracks" })
+                if let username = model.profile?.username {
+                    playlists = SpotifyJSONMapper.unique(sections.flatMap(\.items).filter {
+                        $0.kind == .playlist && $0.ownerUsername == username
+                    })
+                }
                 isLoading = false
             }
         }

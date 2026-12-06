@@ -25,7 +25,7 @@ XcodeGen 将资源目录列入应用目标的 Resources 构建阶段，Swift 使
 - `LyricsService` must 是唯一直接访问 LRCLIB 和网易云歌词回退的组件。
 - `WebPlayerBridge` must 在登录和播放期间保持同一个 `WKWebsiteDataStore.default()`，退出登录时清理 Spotify 网站数据和 Keychain。
 - SwiftUI 视图 never 直接执行 JavaScript 或拼接 Spotify 内部请求。
-- operation hash 是上游快照；服务返回 persisted-query 失效时，客户端显示错误，不把空数据当成功。
+- operation hash 的初始值来自上游快照。服务明确拒绝旧 hash 时，客户端从 Spotify 网页脚本读取可用的新 hash，更新后重试一次。
 
 ## Alternatives considered
 

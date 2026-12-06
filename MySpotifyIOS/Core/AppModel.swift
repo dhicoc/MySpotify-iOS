@@ -28,6 +28,10 @@ final class AppModel {
         playback.onTrackStarted = { [weak history] item in
             history?.record(item)
         }
+        playback.recommend = { [weak preferences, weak api] item in
+            guard preferences?.autoplay == true, item.kind == .track, let api else { return [] }
+            return (try? await api.recommendations(for: item.uri)) ?? []
+        }
     }
 
     func loadProfile() async {
@@ -108,9 +112,6 @@ final class AppPreferences {
     var colorScheme: ColorSchemeChoice {
         didSet { defaults.set(colorScheme.rawValue, forKey: "colorScheme") }
     }
-    var highQuality: Bool {
-        didSet { defaults.set(highQuality, forKey: "highQuality") }
-    }
     var showTranslations: Bool {
         didSet { defaults.set(showTranslations, forKey: "showTranslations") }
     }
@@ -118,7 +119,10 @@ final class AppPreferences {
         didSet { defaults.set(autoplay, forKey: "autoplay") }
     }
     var cacheLimitMB: Int {
-        didSet { defaults.set(cacheLimitMB, forKey: "cacheLimitMB") }
+        didSet {
+            defaults.set(cacheLimitMB, forKey: "cacheLimitMB")
+            ArtworkCache.shared.setLimit(cacheLimitMB)
+        }
     }
 
     private let defaults: UserDefaults
@@ -127,7 +131,6 @@ final class AppPreferences {
         let defaults = UserDefaults.standard
         self.defaults = defaults
         colorScheme = ColorSchemeChoice(rawValue: defaults.string(forKey: "colorScheme") ?? "system") ?? .system
-        highQuality = defaults.object(forKey: "highQuality") as? Bool ?? false
         showTranslations = defaults.object(forKey: "showTranslations") as? Bool ?? true
         autoplay = defaults.object(forKey: "autoplay") as? Bool ?? true
         cacheLimitMB = defaults.object(forKey: "cacheLimitMB") as? Int ?? 512

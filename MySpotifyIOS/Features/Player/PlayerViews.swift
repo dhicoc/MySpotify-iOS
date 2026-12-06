@@ -49,6 +49,7 @@ struct NowPlayingView: View {
     @Environment(AppModel.self) private var model
     @State private var pane: PlayerPane = .lyrics
     @State private var isDevicesPresented = false
+    @State private var seekPosition: Double?
     let showWebPlayer: () -> Void
 
     enum PlayerPane: String, CaseIterable, Identifiable {
@@ -69,7 +70,9 @@ struct NowPlayingView: View {
                         controls
                         secondaryControls
                         Picker("面板", selection: $pane) {
-                            ForEach(PlayerPane.allCases) { Text($0.rawValue).tag($0) }
+                            ForEach(PlayerPane.allCases) { tab in
+                                Text(tab == .lyrics && model.playback.current?.kind == .episode ? "逐字稿" : tab.rawValue).tag(tab)
+                            }
                         }
                         .pickerStyle(.segmented)
                         .padding(.horizontal)
@@ -90,7 +93,7 @@ struct NowPlayingView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(action: showWebPlayer) { Image(systemName: "play.rectangle.fill") }
-                        .accessibilityLabel("打开播放器或 MV")
+                        .accessibilityLabel("打开 Spotify 网页播放器")
                 }
             }
             .sheet(isPresented: $isDevicesPresented) { DevicesView() }
@@ -127,10 +130,15 @@ struct NowPlayingView: View {
     private var progress: some View {
         VStack(spacing: 2) {
             Slider(value: progressBinding, in: 0...max(1, model.playback.duration), onEditingChanged: { editing in
-                if !editing { model.playback.seek(to: model.playback.position) }
+                if editing {
+                    seekPosition = model.playback.position
+                } else if let seekPosition {
+                    model.playback.seek(to: seekPosition)
+                    self.seekPosition = nil
+                }
             })
             HStack {
-                Text(model.playback.position.clockString)
+                Text((seekPosition ?? model.playback.position).clockString)
                 Spacer()
                 Text(model.playback.duration.clockString)
             }
@@ -154,8 +162,25 @@ struct NowPlayingView: View {
 
     private var secondaryControls: some View {
         HStack {
-            Button { model.playback.shuffle.toggle() } label: {
-                Image(systemName: "shuffle").foregroundStyle(model.playback.shuffle ? Color.accentColor : .secondary)
+            if model.playback.current?.kind == .episode {
+                Menu {
+                    ForEach([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3], id: \.self) { rate in
+                        Button { model.playback.setRate(rate) } label: {
+                            if model.playback.rate == rate {
+                                Label(String(format: "%g×", rate), systemImage: "checkmark")
+                            } else {
+                                Text(String(format: "%g×", rate))
+                            }
+                        }
+                    }
+                } label: {
+                    Text(String(format: "%g×", model.playback.rate)).monospacedDigit()
+                }
+                .accessibilityLabel("播客倍速")
+            } else {
+                Button { model.playback.toggleShuffle() } label: {
+                    Image(systemName: "shuffle").foregroundStyle(model.playback.shuffle ? Color.accentColor : .secondary)
+                }
             }
             Spacer()
             Button { isDevicesPresented = true } label: { Image(systemName: "airplayaudio") }
@@ -171,8 +196,11 @@ struct NowPlayingView: View {
 
     private var progressBinding: Binding<Double> {
         Binding(
-            get: { model.playback.position },
-            set: { model.playback.seek(to: $0) }
+            get: { min(seekPosition ?? model.playback.position, max(1, model.playback.duration)) },
+            set: { value in
+                if seekPosition == nil { model.playback.seek(to: value) }
+                else { seekPosition = value }
+            }
         )
     }
 }
@@ -183,7 +211,7 @@ struct LyricsView: View {
     @State private var isLoading = false
 
     private var currentIndex: Int? {
-        lines.lastIndex { $0.time <= model.playback.position + 0.1 }
+        lines.lastIndex { $0.isTimed && $0.time <= model.playback.position + 0.1 }
     }
 
     var body: some View {
@@ -191,7 +219,7 @@ struct LyricsView: View {
             if isLoading {
                 ProgressView("正在查找歌词…").frame(maxWidth: .infinity).padding(.vertical, 50)
             } else if lines.isEmpty {
-                ContentUnavailableView("暂无歌词", systemImage: "quote.bubble")
+                ContentUnavailableView(model.playback.current?.kind == .episode ? "暂无逐字稿" : "暂无歌词", systemImage: "quote.bubble")
                     .frame(maxWidth: .infinity)
             } else {
                 ScrollViewReader { proxy in
@@ -201,7 +229,7 @@ struct LyricsView: View {
                                 model.playback.seek(to: line.time)
                             } label: {
                                 VStack(alignment: .leading, spacing: 5) {
-                                    Text(line.text.isEmpty ? "♪" : line.text)
+                                    Text(lineText(line, isCurrent: index == currentIndex))
                                         .font(index == currentIndex ? .title2.bold() : .title3.weight(.semibold))
                                         .foregroundStyle(index == currentIndex ? .primary : .secondary)
                                     if model.preferences.showTranslations, let translation = line.translation {
@@ -211,6 +239,7 @@ struct LyricsView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .buttonStyle(.plain)
+                            .disabled(!line.isTimed)
                             .id(index)
                         }
                     }
@@ -220,15 +249,29 @@ struct LyricsView: View {
                         withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(index, anchor: .center) }
                     }
                 }
-                .frame(minHeight: 360, maxHeight: 560)
             }
         }
         .task(id: model.playback.current?.uri) {
             guard let current = model.playback.current else { lines = []; return }
             isLoading = true
-            lines = await model.lyrics.lyrics(for: current)
+            lines = []
+            let result = await model.lyrics.lyrics(for: current)
+            guard !Task.isCancelled else { return }
+            lines = result
             isLoading = false
         }
+    }
+
+    private func lineText(_ line: LyricsLine, isCurrent: Bool) -> AttributedString {
+        guard isCurrent, !line.words.isEmpty else { return AttributedString(line.text.isEmpty ? "♪" : line.text) }
+        var result = AttributedString()
+        let activeIndex = line.words.lastIndex { $0.time <= model.playback.position + 0.1 }
+        for (index, word) in line.words.enumerated() {
+            var part = AttributedString(word.text)
+            if index == activeIndex { part.foregroundColor = .accentColor }
+            result.append(part)
+        }
+        return result
     }
 }
 
@@ -238,9 +281,9 @@ struct QueueView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("接下来播放").font(.headline).padding(.horizontal)
-            ForEach(Array(model.playback.queue.enumerated()), id: \.element.id) { index, item in
+            ForEach(Array(model.playback.queue.enumerated()), id: \.offset) { index, item in
                 Button {
-                    model.playback.play(item, in: model.playback.queue)
+                    model.playback.playQueueItem(at: index)
                 } label: {
                     HStack(spacing: 10) {
                         Text("\(index + 1)").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 22)
@@ -257,6 +300,22 @@ struct QueueView: View {
                     .padding(.horizontal)
                 }
                 .buttonStyle(.plain)
+                .contextMenu {
+                    Button { model.playback.moveQueueItem(at: index, by: -1) } label: {
+                        Label("上移", systemImage: "arrow.up")
+                    }
+                    .disabled(index == 0)
+                    Button { model.playback.moveQueueItem(at: index, by: 1) } label: {
+                        Label("下移", systemImage: "arrow.down")
+                    }
+                    .disabled(index + 1 >= model.playback.queue.count)
+                    Button(role: .destructive) {
+                        model.playback.removeQueueItems(at: IndexSet(integer: index))
+                    } label: {
+                        Label("移出队列", systemImage: "trash")
+                    }
+                    .disabled(index == model.playback.queueIndex && model.playback.current != nil)
+                }
             }
         }
         .padding(.vertical)
@@ -269,6 +328,8 @@ struct DevicesView: View {
     @State private var devices: [SpotifyDevice] = []
     @State private var isLoading = true
     @State private var errorMessage: String?
+    @State private var remote: RemotePlayback?
+    @State private var busy = false
 
     var body: some View {
         NavigationStack {
@@ -280,12 +341,15 @@ struct DevicesView: View {
                 } else if devices.isEmpty {
                     ContentUnavailableView("没有在线设备", systemImage: "airplayaudio")
                 } else {
-                    ForEach(devices) { device in
+                    ForEach(devices.filter { $0.id != nil }) { device in
                         Button {
+                            guard let id = device.id else { return }
                             Task {
+                                busy = true
+                                defer { busy = false }
                                 do {
-                                    try await model.api.transferPlayback(to: device.id)
-                                    dismiss()
+                                    try await model.api.transferPlayback(to: id)
+                                    await load()
                                 } catch { errorMessage = error.localizedDescription }
                             }
                         } label: {
@@ -299,22 +363,92 @@ struct DevicesView: View {
                                 if device.isActive { Image(systemName: "speaker.wave.2.fill").foregroundStyle(Color.accentColor) }
                             }
                         }
-                        .disabled(device.isRestricted)
+                        .disabled(device.isRestricted || busy || device.isActive)
                     }
+                }
+                if let remote, let id = remote.device.id, !remote.device.isRestricted {
+                    remoteControls(remote, id: id)
                 }
             }
             .navigationTitle("连接设备")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
-            .task { await load() }
+            .refreshable { await load() }
+            .task {
+                await load()
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(5))
+                    guard !Task.isCancelled, errorMessage == nil else { return }
+                    if !busy { await refreshRemote() }
+                    if !model.session.isSignedIn { return }
+                }
+            }
         }
     }
 
+    @ViewBuilder
+    private func remoteControls(_ status: RemotePlayback, id: String) -> some View {
+        Section("遥控 \(status.device.name)") {
+            if let item = status.item {
+                LabeledContent(item.name, value: item.artists?.map(\.name).joined(separator: "、") ?? "")
+            }
+            HStack {
+                Button { send(.previous, to: id) } label: { Image(systemName: "backward.end.fill") }
+                    .accessibilityLabel("上一首")
+                Spacer()
+                Button { send(status.is_playing ? .pause : .play, to: id) } label: {
+                    Image(systemName: status.is_playing ? "pause.fill" : "play.fill")
+                }
+                .accessibilityLabel(status.is_playing ? "暂停" : "播放")
+                Spacer()
+                Button { send(.next, to: id) } label: { Image(systemName: "forward.end.fill") }
+                    .accessibilityLabel("下一首")
+            }
+            .buttonStyle(.borderless)
+            Menu("播放选项") {
+                Button(status.shuffle_state ? "关闭随机" : "打开随机") {
+                    send(.shuffle(!status.shuffle_state), to: id)
+                }
+                ForEach([("off", "关闭循环"), ("context", "列表循环"), ("track", "单曲循环")], id: \.0) { option in
+                    Button(option.1) { send(.repeatMode(option.0), to: id) }
+                }
+            }
+            if let time = status.progress_ms, let length = status.item?.duration_ms, length > 0 {
+                RemoteSlider(label: "进度", value: min(time, length), maximum: length) { send(.seek($0), to: id) }
+            }
+            if let volume = status.device.volumePercent, status.device.supportsVolume != false {
+                RemoteSlider(label: "音量", value: volume, maximum: 100) { send(.volume($0), to: id) }
+            }
+        }
+        .disabled(busy)
+    }
+
+    private func send(_ command: SpotifyAPIClient.RemoteCommand, to id: String) {
+        guard !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                try await model.api.remoteControl(command, deviceID: id)
+                await refreshRemote()
+            } catch { errorMessage = error.localizedDescription }
+        }
+    }
+
+    private func refreshRemote() async {
+        do { remote = try await model.api.currentPlayback() }
+        catch { if !Task.isCancelled { errorMessage = error.localizedDescription } }
+    }
+
     private func load() async {
-        isLoading = true
-        do { devices = try await model.api.devices() }
+        errorMessage = nil
+        isLoading = devices.isEmpty
+        defer { isLoading = false }
+        do {
+            devices = try await model.api.devices()
+            await refreshRemote()
+        }
         catch { errorMessage = error.localizedDescription }
-        isLoading = false
     }
 
     private func icon(for type: String) -> String {
@@ -324,6 +458,29 @@ struct DevicesView: View {
         case "speaker": "hifispeaker.fill"
         case "tv": "tv.fill"
         default: "airplayaudio"
+        }
+    }
+}
+
+private struct RemoteSlider: View {
+    let label: String
+    let value: Int
+    let maximum: Int
+    let commit: (Int) -> Void
+    @State private var changed: Double?
+
+    var body: some View {
+        LabeledContent(label) {
+            Slider(value: Binding(
+                get: { changed ?? Double(value) },
+                set: { changed = $0 }
+            ), in: 0...Double(maximum), onEditingChanged: { editing in
+                if !editing, let changed {
+                    commit(Int(changed))
+                    self.changed = nil
+                }
+            })
+            .accessibilityLabel(label)
         }
     }
 }

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct LibraryView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
     @Binding var path: [AppRoute]
     @State private var sections: [ContentSection] = []
     @State private var isLoading = false
@@ -70,7 +71,17 @@ struct LibraryView: View {
                 }
             }
         }
-        .task(id: model.session.isSignedIn) { await load() }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            await load()
+            guard model.session.isSignedIn else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(90))
+                guard !Task.isCancelled, model.session.isSignedIn else { return }
+                await load()
+            }
+        }
+        .onChange(of: model.session.isSignedIn) { _, _ in Task { await load() } }
     }
 
     private var filterBar: some View {
@@ -107,13 +118,15 @@ struct LibraryView: View {
 
     private func load() async {
         guard model.session.isSignedIn else { sections = []; return }
+        guard !isLoading else { return }
         isLoading = true
+        defer { isLoading = false }
         do {
-            sections = try await model.api.library()
+            let result = try await model.api.library()
+            if model.session.isSignedIn, !Task.isCancelled { sections = result }
         } catch {
-            model.globalError = error.localizedDescription
+            if !Task.isCancelled { model.globalError = error.localizedDescription }
         }
-        isLoading = false
     }
 
     private func localizedKind(_ kind: SpotifyItemKind) -> String {

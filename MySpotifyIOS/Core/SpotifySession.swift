@@ -12,6 +12,7 @@ final class SpotifySession {
     private(set) var isAnonymous = true
     var isLoginPresented = false
     var lastError: String?
+    private var isClearingWebsiteData = false
 
     var isSignedIn: Bool {
         !accessToken.isEmpty && !isAnonymous && expiresAt > Date()
@@ -26,15 +27,18 @@ final class SpotifySession {
     }
 
     func update(from payload: [String: Any]) {
+        guard !isClearingWebsiteData else { return }
         let tokenPayload = payload["token"] as? [String: Any]
         let token = tokenPayload?["accessToken"] as? String
             ?? payload["bearer"] as? String
             ?? ""
         guard !token.isEmpty else { return }
+        let nextClientToken = payload["clientToken"] as? String ?? clientToken
+        if token == accessToken, nextClientToken == clientToken, expiresAt > Date() { return }
 
         accessToken = token
-        clientToken = payload["clientToken"] as? String ?? clientToken
-        isAnonymous = tokenPayload?["isAnonymous"] as? Bool ?? false
+        clientToken = nextClientToken
+        isAnonymous = tokenPayload?["isAnonymous"] as? Bool ?? true
         if let milliseconds = tokenPayload?["accessTokenExpirationTimestampMs"] as? Double {
             expiresAt = Date(timeIntervalSince1970: milliseconds / 1_000)
         } else if let milliseconds = tokenPayload?["accessTokenExpirationTimestampMs"] as? Int64 {
@@ -51,6 +55,8 @@ final class SpotifySession {
     }
 
     func signOut(webView: WKWebView?) async {
+        isClearingWebsiteData = true
+        defer { isClearingWebsiteData = false }
         accessToken = ""
         clientToken = ""
         expiresAt = .distantPast

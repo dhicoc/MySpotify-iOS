@@ -8,12 +8,31 @@ struct SearchView: View {
     @State private var browseSections: [ContentSection] = []
     @State private var isSearching = false
     @State private var errorMessage: String?
+    @State private var browseError: String?
+    @AppStorage("searchHistory") private var historyData = Data()
+
+    private var history: [String] { (try? JSONDecoder().decode([String].self, from: historyData)) ?? [] }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 26) {
                 if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    if browseSections.isEmpty {
+                    if !history.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Text("最近搜索").font(.headline)
+                                Spacer()
+                                Button("清除") { historyData = Data() }
+                            }
+                            ForEach(history, id: \.self) { term in
+                                Button { query = term } label: { Label(term, systemImage: "clock") }
+                            }
+                        }
+                        .padding(.horizontal)
+                    }
+                    if let browseError {
+                        ContentUnavailableView("浏览加载失败", systemImage: "wifi.exclamationmark", description: Text(browseError))
+                    } else if browseSections.isEmpty {
                         LoadingSectionsView()
                     } else {
                         ForEach(browseSections) { section in
@@ -36,8 +55,10 @@ struct SearchView: View {
         }
         .navigationTitle("搜索")
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "歌曲、艺人、专辑、歌单或播客")
-        .task { await loadBrowse() }
-        .task(id: query) { await runSearch() }
+        .task(id: model.session.accessToken) { await loadBrowse() }
+        .task(id: query + model.session.accessToken) { await runSearch() }
+        .refreshable { await loadBrowse(force: true) }
+        .onSubmit(of: .search) { recordSearch() }
     }
 
     @ViewBuilder
@@ -47,7 +68,7 @@ struct SearchView: View {
             if section.items.allSatisfy({ $0.kind == .track || $0.kind == .episode }) {
                 LazyVStack(spacing: 2) {
                     ForEach(section.items) { item in
-                        TrackRow(item: item, context: section.items)
+                        TrackRow(item: item, context: section.items, onOpenDetail: { path.append(.item(item)); recordSearch() })
                             .padding(.horizontal)
                     }
                 }
@@ -57,9 +78,22 @@ struct SearchView: View {
         }
     }
 
-    private func loadBrowse() async {
-        guard browseSections.isEmpty, model.session.hasIdentity else { return }
-        browseSections = (try? await model.api.browse()) ?? []
+    private func recordSearch() {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return }
+        let updated = [term] + Array(history.filter { $0.caseInsensitiveCompare(term) != .orderedSame }.prefix(9))
+        if let data = try? JSONEncoder().encode(updated) { historyData = data }
+    }
+
+    private func loadBrowse(force: Bool = false) async {
+        guard force || browseSections.isEmpty, model.session.hasIdentity else { return }
+        browseError = nil
+        do {
+            let results = try await model.api.browse()
+            if !Task.isCancelled { browseSections = results }
+        } catch {
+            if !Task.isCancelled { browseError = error.localizedDescription }
+        }
     }
 
     private func runSearch() async {
@@ -67,15 +101,20 @@ struct SearchView: View {
         guard !term.isEmpty else {
             sections = []
             errorMessage = nil
+            isSearching = false
             return
         }
+        guard model.session.hasIdentity else { isSearching = false; return }
         isSearching = true
         try? await Task.sleep(for: .milliseconds(350))
         guard !Task.isCancelled else { return }
         do {
-            sections = try await model.api.search(term)
+            let result = try await model.api.search(term)
+            guard !Task.isCancelled else { return }
+            sections = result
             errorMessage = nil
         } catch {
+            guard !Task.isCancelled else { return }
             errorMessage = error.localizedDescription
             sections = []
         }

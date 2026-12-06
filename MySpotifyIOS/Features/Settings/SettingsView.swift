@@ -6,6 +6,7 @@ struct SettingsView: View {
     @EnvironmentObject private var webPlayer: WebPlayerBridge
     @State private var isSigningOut = false
     @State private var isClearHistoryConfirmationPresented = false
+    @State private var artworkCacheSize = 0
 
     var body: some View {
         @Bindable var preferences = model.preferences
@@ -17,26 +18,28 @@ struct SettingsView: View {
                 Picker("主题", selection: $preferences.colorScheme) {
                     ForEach(AppPreferences.ColorSchemeChoice.allCases) { Text($0.title).tag($0) }
                 }
-                LabeledContent("语言", value: "跟随系统")
             }
 
             Section("播放") {
-                Toggle("高音质（Premium 256k）", isOn: $preferences.highQuality)
                 Toggle("自动续播", isOn: $preferences.autoplay)
                 Toggle("显示歌词翻译", isOn: $preferences.showTranslations)
-                LabeledContent("后台播放", value: "已启用")
-                LabeledContent("锁屏和耳机控制", value: "已启用")
+                LabeledContent("播放音质", value: "由 Spotify 网页播放器决定")
             }
 
             Section("缓存") {
-                Picker("缓存上限", selection: $preferences.cacheLimitMB) {
+                Picker("封面缓存上限", selection: $preferences.cacheLimitMB) {
                     Text("256 MB").tag(256)
                     Text("512 MB").tag(512)
                     Text("1 GB").tag(1024)
                     Text("2 GB").tag(2048)
                 }
-                Button("清理图片和网页缓存") {
-                    Task { await clearWebCache() }
+                LabeledContent("封面占用", value: ByteCountFormatter.string(fromByteCount: Int64(artworkCacheSize), countStyle: .file))
+                Button("清理封面和网页缓存") {
+                    Task {
+                        ArtworkCache.shared.clear()
+                        artworkCacheSize = ArtworkCache.shared.size
+                        await clearWebCache()
+                    }
                 }
             }
 
@@ -56,13 +59,14 @@ struct SettingsView: View {
             }
 
             Section("关于") {
-                LabeledContent("MySpotify iOS", value: "0.1.0")
+                LabeledContent("MySpotify iOS", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
                 LabeledContent("最低系统", value: "iOS 17")
                 Link("上游 MySpotify", destination: URL(string: "https://github.com/margbug01/MySpotify")!)
                 Link("开源许可 AGPL-3.0", destination: URL(string: "https://www.gnu.org/licenses/agpl-3.0.html")!)
             }
         }
         .navigationTitle("设置")
+        .onAppear { artworkCacheSize = ArtworkCache.shared.size }
         .confirmationDialog("清除全部本机播放记录？", isPresented: $isClearHistoryConfirmationPresented, titleVisibility: .visible) {
             Button("清除", role: .destructive) { model.history.clear() }
         }
@@ -85,7 +89,10 @@ struct SettingsView: View {
                 Button(isSigningOut ? "正在退出…" : "退出登录", role: .destructive) {
                     Task {
                         isSigningOut = true
+                        model.playback.resetForSignOut()
+                        webPlayer.stopForSignOut()
                         await model.session.signOut(webView: webPlayer.webView)
+                        webPlayer.loadWebPlayer()
                         isSigningOut = false
                     }
                 }

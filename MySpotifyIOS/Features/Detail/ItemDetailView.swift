@@ -12,6 +12,15 @@ struct ItemDetailView: View {
     @State private var isDevicesPresented = false
     @State private var isRenamePresented = false
     @State private var isDeleteConfirmationPresented = false
+    @State private var isCreditsPresented = false
+    @State private var isEditingPlaylist = false
+    @State private var titleOverride: String?
+
+    private var title: String { titleOverride ?? item.name }
+    private var ownsPlaylist: Bool {
+        guard item.kind == .playlist, let owner = item.ownerUsername else { return false }
+        return owner == model.profile?.username
+    }
 
     private var playableItems: [MediaItem] {
         sections.flatMap(\.items).filter(\.isPlayable)
@@ -34,18 +43,25 @@ struct ItemDetailView: View {
             }
             .padding(.bottom, 32)
         }
-        .navigationTitle(item.name)
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbarContent }
         .refreshable { await load() }
         .task(id: item.uri) { await load() }
         .sheet(isPresented: $isDevicesPresented) { DevicesView() }
         .sheet(isPresented: $isRenamePresented) {
-            RenamePlaylistView(initialName: item.name) { name in
+            RenamePlaylistView(initialName: title) { name in
                 try await model.api.renamePlaylist(uri: item.uri, name: name)
+                titleOverride = name
             }
         }
-        .confirmationDialog("删除歌单“\(item.name)”？", isPresented: $isDeleteConfirmationPresented, titleVisibility: .visible) {
+        .sheet(isPresented: $isCreditsPresented) {
+            TrackCreditsView(uri: item.uri)
+        }
+        .sheet(isPresented: $isEditingPlaylist, onDismiss: { Task { await load() } }) {
+            PlaylistEditorView(playlist: item, tracks: sections.flatMap(\.items))
+        }
+        .confirmationDialog("删除歌单“\(title)”？", isPresented: $isDeleteConfirmationPresented, titleVisibility: .visible) {
             Button("删除", role: .destructive) { deletePlaylist() }
         }
     }
@@ -56,7 +72,7 @@ struct ItemDetailView: View {
                 .frame(width: 240, height: 240)
                 .shadow(color: .black.opacity(0.22), radius: 24, y: 10)
             VStack(spacing: 6) {
-                Text(item.name).font(.title.bold()).multilineTextAlignment(.center)
+                Text(title).font(.title.bold()).multilineTextAlignment(.center)
                 if !item.subtitle.isEmpty { Text(item.subtitle).foregroundStyle(.secondary) }
                 if let description = item.description, !description.isEmpty {
                     Text(description).font(.subheadline).foregroundStyle(.secondary).lineLimit(4).padding(.top, 4)
@@ -65,10 +81,12 @@ struct ItemDetailView: View {
             .padding(.horizontal)
 
             HStack(spacing: 24) {
-                Button { toggleSaved() } label: {
-                    Image(systemName: isSaved ? "heart.fill" : "heart").font(.title2)
+                if !ownsPlaylist && item.uri != "spotify:collection:tracks" {
+                    Button { toggleSaved() } label: {
+                        Image(systemName: isSaved ? "heart.fill" : "heart").font(.title2)
+                    }
+                    .accessibilityLabel(isSaved ? "取消收藏" : "收藏")
                 }
-                .accessibilityLabel(isSaved ? "取消收藏" : "收藏")
 
                 Button {
                     let first = item.isPlayable ? item : playableItems.first
@@ -101,7 +119,11 @@ struct ItemDetailView: View {
                     Text(section.title).font(.title2.bold()).padding(.horizontal)
                 }
                 ForEach(tracks) { track in
-                    TrackRow(item: track, context: tracks, playlistURI: item.kind == .playlist ? item.uri : nil)
+                    TrackRow(
+                        item: track, context: tracks, playlistURI: ownsPlaylist ? item.uri : nil,
+                        onPlaylistChange: load,
+                        onOpenDetail: track.uri == item.uri ? nil : { path.append(.item(track)) }
+                    )
                         .padding(.horizontal)
                 }
             }
@@ -122,7 +144,11 @@ struct ItemDetailView: View {
                     Button { model.playback.addToQueue(item) } label: { Label("下一首播放", systemImage: "text.insert") }
                     Button { startRadio() } label: { Label("播放电台", systemImage: "dot.radiowaves.left.and.right") }
                 }
-                if item.kind == .playlist, item.uri != "spotify:collection:tracks" {
+                if item.kind == .track {
+                    Button { isCreditsPresented = true } label: { Label("制作人员", systemImage: "person.2") }
+                }
+                if ownsPlaylist {
+                    Button { isEditingPlaylist = true } label: { Label("调整歌曲顺序", systemImage: "list.number") }
                     Button { isRenamePresented = true } label: { Label("重命名歌单", systemImage: "pencil") }
                     Button(role: .destructive) { isDeleteConfirmationPresented = true } label: { Label("删除歌单", systemImage: "trash") }
                 }
@@ -187,6 +213,118 @@ struct ItemDetailView: View {
     }
 }
 
+private struct PlaylistEditorView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
+    let playlist: MediaItem
+    @State var tracks: [MediaItem]
+    @State private var busy = false
+    @State private var errorMessage: String?
+
+    init(playlist: MediaItem, tracks: [MediaItem]) {
+        self.playlist = playlist
+        _tracks = State(initialValue: tracks)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(tracks) { track in
+                    VStack(alignment: .leading) {
+                        Text(track.name)
+                        Text(track.subtitle).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .moveDisabled(track.uid == nil)
+                    .deleteDisabled(track.uid == nil)
+                }
+                .onMove(perform: move)
+                .onDelete(perform: delete)
+            }
+            .environment(\.editMode, .constant(.active))
+            .disabled(busy)
+            .navigationTitle("编辑歌单")
+            .toolbar { Button("完成") { dismiss() }.disabled(busy) }
+            .alert("歌单更新失败", isPresented: Binding(
+                get: { errorMessage != nil },
+                set: { if !$0 { errorMessage = nil } }
+            )) {
+                Button("确定") { errorMessage = nil }
+            } message: {
+                Text(errorMessage ?? "")
+            }
+        }
+        .interactiveDismissDisabled(busy)
+    }
+
+    private func move(from source: IndexSet, to destination: Int) {
+        guard !busy, source.count == 1, let index = source.first, let uid = tracks[index].uid else { return }
+        var updated = tracks
+        updated.move(fromOffsets: source, toOffset: destination)
+        guard let newIndex = updated.firstIndex(where: { $0.uid == uid }) else { return }
+        let predecessor = newIndex > 0 ? updated[newIndex - 1].uid : nil
+        guard newIndex == 0 || predecessor != nil else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                try await model.api.move(uid: uid, in: playlist.uri, after: predecessor)
+                tracks = updated
+            } catch { errorMessage = error.localizedDescription }
+        }
+    }
+
+    private func delete(at offsets: IndexSet) {
+        guard !busy, offsets.count == 1, let index = offsets.first, let uid = tracks[index].uid else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                try await model.api.remove(uid: uid, from: playlist.uri)
+                tracks.remove(at: index)
+            } catch { errorMessage = error.localizedDescription }
+        }
+    }
+}
+
+private struct TrackCreditsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
+    let uri: String
+    @State private var credits: [TrackCredit] = []
+    @State private var isLoading = true
+    @State private var errorMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if isLoading { ProgressView() }
+                else if let errorMessage {
+                    ContentUnavailableView("加载失败", systemImage: "exclamationmark.circle", description: Text(errorMessage))
+                } else if credits.isEmpty {
+                    ContentUnavailableView("暂无制作信息", systemImage: "person.2")
+                } else {
+                    List {
+                        ForEach(Array(Set(credits.map(\.group))).sorted(), id: \.self) { group in
+                            Section(group) {
+                                ForEach(credits.filter { $0.group == group }) { credit in
+                                    LabeledContent(credit.name, value: credit.role)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("制作人员")
+            .toolbar { Button("完成") { dismiss() } }
+            .task {
+                defer { isLoading = false }
+                do { credits = try await model.api.credits(for: uri) }
+                catch { if !Task.isCancelled { errorMessage = error.localizedDescription } }
+            }
+        }
+    }
+}
+
 struct CategoryView: View {
     @Environment(AppModel.self) private var model
     let category: MediaItem
@@ -235,6 +373,7 @@ private struct RenamePlaylistView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @State private var isSaving = false
+    @State private var errorMessage: String?
     let onSave: (String) async throws -> Void
 
     init(initialName: String, onSave: @escaping (String) async throws -> Void) {
@@ -244,7 +383,10 @@ private struct RenamePlaylistView: View {
 
     var body: some View {
         NavigationStack {
-            Form { TextField("歌单名称", text: $name) }
+            Form {
+                TextField("歌单名称", text: $name)
+                if let errorMessage { Text(errorMessage).foregroundStyle(.red) }
+            }
                 .navigationTitle("重命名歌单")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -253,8 +395,11 @@ private struct RenamePlaylistView: View {
                         Button(isSaving ? "保存中…" : "保存") {
                             Task {
                                 isSaving = true
-                                try? await onSave(name.trimmingCharacters(in: .whitespacesAndNewlines))
-                                dismiss()
+                                defer { isSaving = false }
+                                do {
+                                    try await onSave(name.trimmingCharacters(in: .whitespacesAndNewlines))
+                                    dismiss()
+                                } catch { errorMessage = error.localizedDescription }
                             }
                         }
                         .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSaving)

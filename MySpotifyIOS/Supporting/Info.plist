@@ -22,6 +22,8 @@
     <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>点击听歌识曲时使用麦克风识别身边正在播放的音乐。</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>用于发现 Spotify Connect 和 Google Cast 设备。</string>
     <key>NSBonjourServices</key>
