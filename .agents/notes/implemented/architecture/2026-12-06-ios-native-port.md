@@ -24,6 +24,7 @@ XcodeGen 将资源目录列入应用目标的 Resources 构建阶段，Swift 使
 - `SpotifyAPIClient` must 是唯一直接访问 Pathfinder、spclient、Spotify Web API 和封面 CDN 的组件。
 - `LyricsService` must 是唯一直接访问 LRCLIB 和网易云歌词回退的组件。
 - `WebPlayerBridge` must 在登录和播放期间保持同一个 `WKWebsiteDataStore.default()`，退出登录时清理 Spotify 网站数据和 Keychain。
+- 登录用根页面内的全屏层。开启和关闭只改变同一 SwiftUI 宿主中 WebView 的布局与交互状态，保留页面导航历史和 Cookie。0.5.0 在 LiveContainer 系宿主打开系统登录弹窗时发生 UIKit 空对象异常，旧逻辑同时从根页面移走 WebView。改动避开这一呈现路径，具体崩溃点需 zContainer 真机复测。
 - SwiftUI 视图 never 直接执行 JavaScript 或拼接 Spotify 内部请求。
 - operation hash 的初始值来自上游快照。服务明确拒绝旧 hash 时，客户端从 Spotify 网页脚本读取可用的新 hash，更新后重试一次。
 

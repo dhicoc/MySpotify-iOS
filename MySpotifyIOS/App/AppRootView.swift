@@ -10,6 +10,7 @@ struct AppRootView: View {
 
     var body: some View {
         @Bindable var bindableModel = model
+        let loggingIn = model.session.isLoginPresented
 
         ZStack {
             TabView(selection: $bindableModel.selectedTab) {
@@ -39,21 +40,23 @@ struct AppRootView: View {
                     MiniPlayerView()
                 }
             }
+            .allowsHitTesting(!loggingIn)
+            .accessibilityHidden(loggingIn)
 
-            if !model.session.isLoginPresented && !isWebPlayerPresented {
+            if !isWebPlayerPresented {
                 WebPlayerContainer(webView: webPlayer.webView)
-                    .frame(width: 1, height: 1)
-                    .opacity(0.01)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                    .frame(width: loggingIn ? nil : 1, height: loggingIn ? nil : 1)
+                    .frame(maxWidth: loggingIn ? .infinity : nil, maxHeight: loggingIn ? .infinity : nil)
+                    .background(Color(uiColor: .systemBackground))
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if loggingIn { SpotifyLoginHeader() }
+                    }
+                    .opacity(loggingIn ? 1 : 0.01)
+                    .allowsHitTesting(loggingIn)
+                    .accessibilityHidden(!loggingIn)
             }
         }
         .tint(Color.accentColor)
-        .sheet(isPresented: loginBinding) {
-            SpotifyLoginView()
-                .environment(model)
-                .environmentObject(webPlayer)
-        }
         .fullScreenCover(isPresented: nowPlayingBinding) {
             NowPlayingView(showWebPlayer: {
                 model.playback.isNowPlayingPresented = false
@@ -78,16 +81,21 @@ struct AppRootView: View {
         .task(id: model.session.isSignedIn) {
             await model.loadProfile()
         }
+        .onChange(of: loggingIn) { _, presented in
+            if presented {
+                model.playback.isNowPlayingPresented = false
+                isWebPlayerPresented = false
+                webPlayer.loadWebPlayer(login: true)
+            } else {
+                webPlayer.webView.endEditing(true)
+                if webPlayer.webView.url?.host != "open.spotify.com" {
+                    webPlayer.loadWebPlayer()
+                }
+            }
+        }
         .task(id: model.preferences.connectReceiverEnabled && model.session.isSignedIn ? model.session.accessToken : "") {
             model.connectReceiver.update(enabled: model.preferences.connectReceiverEnabled)
         }
-    }
-
-    private var loginBinding: Binding<Bool> {
-        Binding(
-            get: { model.session.isLoginPresented },
-            set: { model.session.isLoginPresented = $0 }
-        )
     }
 
     private var nowPlayingBinding: Binding<Bool> {
@@ -99,7 +107,7 @@ struct AppRootView: View {
 
     private var errorBinding: Binding<Bool> {
         Binding(
-            get: { model.globalError != nil },
+            get: { !model.session.isLoginPresented && model.globalError != nil },
             set: { if !$0 { model.globalError = nil } }
         )
     }

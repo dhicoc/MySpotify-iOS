@@ -259,6 +259,7 @@ struct SignInPrompt: View {
             Text(message)
         } actions: {
             Button("登录 Spotify") { model.session.requireLogin() }
+                .accessibilityIdentifier("spotify-sign-in")
                 .buttonStyle(.borderedProminent)
         }
     }

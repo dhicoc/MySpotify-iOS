@@ -50,6 +50,7 @@ final class WebPlayerBridge: NSObject, ObservableObject {
         startTask?.cancel()
         pendingNavigation = nil
         pendingPlaybackURI = nil
+        lastError = nil
         let value = login
             ? "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F"
             : "https://open.spotify.com/"
@@ -359,11 +360,13 @@ extension WebPlayerBridge: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if (error as? URLError)?.code == .cancelled { return }
         isLoading = false
         lastError = error.localizedDescription
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if (error as? URLError)?.code == .cancelled { return }
         isLoading = false
         lastError = error.localizedDescription
     }

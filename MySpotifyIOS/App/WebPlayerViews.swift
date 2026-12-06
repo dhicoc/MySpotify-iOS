@@ -9,32 +9,45 @@ struct WebPlayerContainer: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
 
-struct SpotifyLoginView: View {
-    @Environment(\.dismiss) private var dismiss
+struct SpotifyLoginHeader: View {
     @Environment(AppModel.self) private var model
     @EnvironmentObject private var webPlayer: WebPlayerBridge
 
     var body: some View {
-        NavigationStack {
-            WebPlayerContainer(webView: webPlayer.webView)
-                .ignoresSafeArea(edges: .bottom)
-                .navigationTitle("登录 Spotify")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("关闭") { dismiss() }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        if model.session.isSignedIn {
-                            Button("完成") { dismiss() }
-                        }
+        VStack(spacing: 0) {
+            Text("登录 Spotify")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("spotify-login-title")
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 68)
+                .frame(minHeight: 48)
+                .overlay(alignment: .leading) {
+                    Button("关闭") { model.session.isLoginPresented = false }
+                        .padding(.leading)
+                        .accessibilityIdentifier("spotify-login-close")
+                }
+                .overlay(alignment: .trailing) {
+                    if webPlayer.isLoading {
+                        ProgressView().controlSize(.small).padding(.trailing)
+                    } else if webPlayer.lastError != nil {
+                        Button {
+                            webPlayer.loadWebPlayer(login: true)
+                        } label: { Image(systemName: "arrow.clockwise") }
+                        .accessibilityLabel("重新加载播放器")
+                        .padding(.trailing)
                     }
                 }
-                .overlay(alignment: .top) {
-                    if webPlayer.isLoading { ProgressView().padding(8).background(.thinMaterial, in: Capsule()) }
-                }
+            if let error = webPlayer.lastError {
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal)
+                    .padding(.bottom, 8)
+            }
+            Divider()
         }
-        .onAppear { webPlayer.loadWebPlayer(login: true) }
+        .background(Color(uiColor: .systemBackground))
     }
 }
 
