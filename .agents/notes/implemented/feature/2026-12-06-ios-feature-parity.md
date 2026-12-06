@@ -14,6 +14,8 @@ Status: implemented
 
 自定义代理由 `NetworkSettings` 提供给应用的 URLSession 和 WebKit 数据存储。新请求使用更新后的代理，已进行的 URLSession 请求完成后释放旧会话。系统音频输出通过 AirPlay 路由选择器操作。
 
+Actions 采用 Xcode 26.3，选择与当前模拟器 SDK 版本相同的 iPhone 运行时。默认 Xcode 16.4 的 iOS 18.5 模拟器在连接 WebKit Swift 代理 API 后启动时缺少 `libswiftWebKit.dylib`。使用新版运行时保留真实代理路径及 iOS 17 部署目标。
+
 本笔记补充 [首版架构](../architecture/2026-12-06-ios-native-port.md) 的队列、同步和查询恢复行为。
 
 ## Alternatives considered
