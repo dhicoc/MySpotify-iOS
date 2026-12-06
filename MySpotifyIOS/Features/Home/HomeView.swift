@@ -82,7 +82,7 @@ struct HomeView: View {
         }
     }
 
-    private func chip(_ title: String, value: String) -> some View {
+    private func chip(_ title: LocalizedStringKey, value: String) -> some View {
         Button(title) { facet = value }
             .buttonStyle(.borderedProminent)
             .buttonBorderShape(.capsule)

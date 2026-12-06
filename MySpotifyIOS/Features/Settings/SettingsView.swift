@@ -18,8 +18,13 @@ struct SettingsView: View {
             accountSection
 
             Section("外观") {
+                Picker("界面语言", selection: $preferences.interfaceLanguage) {
+                    ForEach(AppPreferences.InterfaceLanguage.allCases) { language in
+                        Text(LocalizedStringKey(language.name)).tag(language)
+                    }
+                }
                 Picker("主题", selection: $preferences.colorScheme) {
-                    ForEach(AppPreferences.ColorSchemeChoice.allCases) { Text($0.title).tag($0) }
+                    ForEach(AppPreferences.ColorSchemeChoice.allCases) { Text(LocalizedStringKey($0.title)).tag($0) }
                 }
             }
 
@@ -27,6 +32,11 @@ struct SettingsView: View {
                 Toggle("自动续播", isOn: $preferences.autoplay)
                 Toggle("显示歌词翻译", isOn: $preferences.showTranslations)
                 Toggle("优先使用高码率", isOn: $preferences.highQuality)
+                Picker("交叉淡入淡出", selection: $preferences.crossfadeSeconds) {
+                    Text("关闭").tag(0)
+                    ForEach(1...12, id: \.self) { seconds in Text("\(seconds) 秒").tag(seconds) }
+                }
+                .onChange(of: preferences.crossfadeSeconds) { _, _ in model.playback.cancelTransition() }
             }
 
             Section("Spotify Connect") {

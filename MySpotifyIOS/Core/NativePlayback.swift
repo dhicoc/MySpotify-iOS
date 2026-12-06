@@ -6,6 +6,7 @@ final class NativePlayback {
     let player = AVPlayer()
     var onSnapshot: ((PlaybackSnapshot) -> Void)?
     var onFailure: ((Error) -> Void)?
+    var onReady: (() -> Void)?
 
     private var keySession: AVContentKeySession?
     private var keyDelegate: FairPlayAuthorizer?
@@ -68,9 +69,13 @@ final class NativePlayback {
             Task { @MainActor in self?.fail(error, operation: operation) }
         })
         itemStatus = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
-            guard item.status == .failed else { return }
-            let error = item.error ?? MediaFailure.unavailable
-            Task { @MainActor in self?.fail(error, operation: operation) }
+            let status = item.status
+            let error = item.error
+            Task { @MainActor in
+                guard let self, self.currentOperation == operation else { return }
+                if status == .readyToPlay { self.onReady?() }
+                if status == .failed { self.fail(error ?? MediaFailure.unavailable, operation: operation) }
+            }
         }
         playerStatus = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in
@@ -96,6 +101,8 @@ final class NativePlayback {
             player.playImmediately(atRate: self.rate)
         }
     }
+
+    var readyToPlay: Bool { player.currentItem?.status == .readyToPlay }
 
     func stop() {
         currentOperation = UUID()

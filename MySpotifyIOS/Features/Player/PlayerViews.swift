@@ -73,7 +73,7 @@ struct NowPlayingView: View {
                         secondaryControls
                         Picker("面板", selection: $pane) {
                             ForEach(PlayerPane.allCases) { tab in
-                                Text(tab == .lyrics && model.playback.current?.kind == .episode ? "逐字稿" : tab.rawValue).tag(tab)
+                                Text(LocalizedStringKey(tab == .lyrics && model.playback.current?.kind == .episode ? "逐字稿" : tab.rawValue)).tag(tab)
                             }
                         }
                         .pickerStyle(.segmented)
@@ -364,6 +364,8 @@ struct DevicesView: View {
     @State private var errorMessage: String?
     @State private var remote: RemotePlayback?
     @State private var busy = false
+    @State private var cast = CastDiscovery()
+    @State private var showsCast = false
 
     var body: some View {
         NavigationStack {
@@ -410,8 +412,37 @@ struct DevicesView: View {
                 if let remote, let id = remote.device.id, !remote.device.isRestricted {
                     remoteControls(remote, id: id)
                 }
+                Section("Google Cast") {
+                    if !showsCast {
+                        Button("查找局域网设备") {
+                            showsCast = true
+                            cast.start()
+                        }
+                    } else if let errorMessage = cast.errorMessage {
+                        Text(errorMessage).foregroundStyle(.secondary)
+                    } else if cast.speakers.isEmpty {
+                        ProgressView("正在查找 Cast 设备…")
+                    } else {
+                        ForEach(cast.speakers) { speaker in
+                            if let target = CastDiscovery.target(for: speaker, devices: devices), let id = target.id {
+                                Button { transfer(to: id) } label: {
+                                    Label(speaker.name, systemImage: "hifispeaker")
+                                }
+                                .disabled(busy || target.isActive)
+                            } else {
+                                LabeledContent {
+                                    Text("尚未在 Spotify Connect 上线")
+                                } label: {
+                                    Text(speaker.name)
+                                }
+                            }
+                        }
+                        Button("刷新 Spotify 设备") { Task { await load() } }.disabled(busy)
+                    }
+                }
             }
             .navigationTitle("连接设备")
+            .onDisappear { cast.stop(); showsCast = false }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
             .refreshable { await load() }
@@ -424,6 +455,18 @@ struct DevicesView: View {
                     if !model.session.isSignedIn { return }
                 }
             }
+        }
+    }
+
+    private func transfer(to id: String) {
+        guard !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                try await model.api.transferPlayback(to: id)
+                await load()
+            } catch { errorMessage = error.localizedDescription }
         }
     }
 

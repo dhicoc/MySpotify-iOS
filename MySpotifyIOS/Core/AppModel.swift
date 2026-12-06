@@ -27,6 +27,11 @@ final class AppModel {
         self.preferences = preferences
         self.history = history
         self.connectReceiver = ConnectReceiver(api: api, session: session, playback: playback)
+        let receiver = self.connectReceiver
+        playback.editConnectQueue = { [weak receiver] in receiver?.changeQueue($0) == true }
+        playback.isConnectQueue = { [weak receiver] in receiver?.managesQueue == true }
+        playback.crossfadeSeconds = { [weak preferences] in preferences?.crossfadeSeconds ?? 0 }
+        receiver.onQueueError = { [weak self] in self?.globalError = $0 }
         playback.api = api
         playback.prefersHighQuality = { [weak preferences] in preferences?.highQuality == true }
         playback.mediaFailure = { [weak self] in self?.globalError = $0 }
@@ -100,6 +105,25 @@ final class ListeningHistory {
 @MainActor
 @Observable
 final class AppPreferences {
+    enum InterfaceLanguage: String, CaseIterable, Identifiable {
+        case system, en, ja, it
+        case simplified = "zh-Hans"
+        case traditional = "zh-Hant"
+
+        var id: String { rawValue }
+        var name: String {
+            switch self {
+            case .system: "跟随系统"
+            case .simplified: "简体中文"
+            case .traditional: "繁體中文"
+            case .en: "English"
+            case .ja: "日本語"
+            case .it: "Italiano"
+            }
+        }
+        var locale: Locale { self == .system ? .autoupdatingCurrent : Locale(identifier: rawValue) }
+    }
+
     enum ColorSchemeChoice: String, CaseIterable, Identifiable {
         case system
         case light
@@ -117,6 +141,9 @@ final class AppPreferences {
     var colorScheme: ColorSchemeChoice {
         didSet { defaults.set(colorScheme.rawValue, forKey: "colorScheme") }
     }
+    var interfaceLanguage: InterfaceLanguage {
+        didSet { defaults.set(interfaceLanguage.rawValue, forKey: "interfaceLanguage") }
+    }
     var showTranslations: Bool {
         didSet { defaults.set(showTranslations, forKey: "showTranslations") }
     }
@@ -125,6 +152,9 @@ final class AppPreferences {
     }
     var connectReceiverEnabled: Bool {
         didSet { defaults.set(connectReceiverEnabled, forKey: "connectReceiverEnabled") }
+    }
+    var crossfadeSeconds: Int {
+        didSet { defaults.set(crossfadeSeconds, forKey: "crossfadeSeconds") }
     }
     var mediaCacheMB: Int {
         didSet {
@@ -149,9 +179,11 @@ final class AppPreferences {
         let defaults = UserDefaults.standard
         self.defaults = defaults
         colorScheme = ColorSchemeChoice(rawValue: defaults.string(forKey: "colorScheme") ?? "system") ?? .system
+        interfaceLanguage = InterfaceLanguage(rawValue: defaults.string(forKey: "interfaceLanguage") ?? "") ?? .system
         showTranslations = defaults.object(forKey: "showTranslations") as? Bool ?? true
         highQuality = defaults.bool(forKey: "highQuality")
         connectReceiverEnabled = defaults.bool(forKey: "connectReceiverEnabled")
+        crossfadeSeconds = min(12, max(0, defaults.integer(forKey: "crossfadeSeconds")))
         mediaCacheMB = defaults.object(forKey: "mediaCacheMB") as? Int ?? 512
         autoplay = defaults.object(forKey: "autoplay") as? Bool ?? true
         cacheLimitMB = defaults.object(forKey: "cacheLimitMB") as? Int ?? 512

@@ -79,7 +79,7 @@ final class SpotifyAPIClient {
         return data
     }
 
-    func connectRequest(_ path: String, method: String, body: [String: Any]) async throws -> Data {
+    func connectRequest(_ path: String, method: String, body: [String: Any], connection: String? = nil) async throws -> Data {
         guard session.isSignedIn else { throw APIError.signedOut }
         let token = session.accessToken
         var request = URLRequest(url: spclientURL.appending(path: path), timeoutInterval: 12)
@@ -92,6 +92,7 @@ final class SpotifyAPIClient {
         request.setValue("https://open.spotify.com", forHTTPHeaderField: "Origin")
         request.setValue("https://open.spotify.com/", forHTTPHeaderField: "Referer")
         request.setValue("WebPlayer", forHTTPHeaderField: "app-platform")
+        if let connection { request.setValue(connection, forHTTPHeaderField: "X-Spotify-Connection-Id") }
         let (data, response) = try await urlSession.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw APIError.invalidResponse }
         if response.statusCode == 401 { _ = await renewMediaSession?(token) }
@@ -340,6 +341,7 @@ final class SpotifyAPIClient {
                 guard var item, item.kind == .track || item.kind == .episode else { return nil }
                 item.uid = row["uid"]?.stringValue
                 item.imageURL = item.imageURL ?? collection.imageURL
+                if collection.kind == .album { item.albumURI = collection.uri }
                 if item.subtitle.isEmpty { item.subtitle = collection.subtitle }
                 return item
             }
@@ -707,7 +709,9 @@ final class SpotifyAPIClient {
         }
         request.setValue("WebPlayer", forHTTPHeaderField: "app-platform")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue(Locale.preferredLanguages.first ?? "zh-CN", forHTTPHeaderField: "Accept-Language")
+        let language = UserDefaults.standard.string(forKey: "interfaceLanguage")
+        request.setValue(language.flatMap { $0 == "system" ? nil : $0 } ?? Locale.preferredLanguages.first ?? "zh-CN",
+                         forHTTPHeaderField: "Accept-Language")
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         if let json {
             request.httpBody = try JSONSerialization.data(withJSONObject: json)

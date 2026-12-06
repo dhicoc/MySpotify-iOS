@@ -55,6 +55,17 @@ enum JSONValue: Decodable, Sendable {
         return value
     }
 
+    var foundationValue: Any {
+        switch self {
+        case .object(let fields): fields.mapValues(\.foundationValue)
+        case .array(let values): values.map(\.foundationValue)
+        case .string(let value): value
+        case .number(let value): value
+        case .bool(let value): value
+        case .null: NSNull()
+        }
+    }
+
     func firstString(at paths: [[String]]) -> String? {
         for path in paths {
             var current: JSONValue? = self

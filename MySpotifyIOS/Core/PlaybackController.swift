@@ -23,6 +23,9 @@ final class PlaybackController {
     var mediaFailure: ((String) -> Void)?
     var api: SpotifyAPIClient?
     var prefersHighQuality: (() -> Bool)?
+    var crossfadeSeconds: (() -> Int)?
+    var isConnectQueue: (() -> Bool)?
+    var editConnectQueue: ((ConnectReceiver.QueueAction) -> Bool)?
     private(set) var videoAvailable = false
     private(set) var playingVideo = false
     private(set) var playingNative = false
@@ -31,7 +34,15 @@ final class PlaybackController {
     var nativePlayer: AVPlayer { native.player }
 
     private let webPlayer: WebPlayerBridge
-    private let native = NativePlayback()
+    private var native = NativePlayback()
+    private var nextNative: NativePlayback?
+    private var previousNative: NativePlayback?
+    private var prefetch: Task<Void, Never>?
+    private var fade: Task<Void, Never>?
+    private var prepared: PreparedTrack?
+    private var prefetchTarget: Int?
+    private var fadeStart = false
+    private var nativeGeneration = UUID()
     private var opening: Task<Void, Never>?
     private var attemptID = UUID()
     private var requestedVideo = false
@@ -50,6 +61,13 @@ final class PlaybackController {
     private var continuation: Task<Void, Never>?
     private var artworkTask: Task<Void, Never>?
     private var artwork: MPMediaItemArtwork?
+
+    private struct PreparedTrack {
+        let receiver: NativePlayback
+        let media: SpotifyMedia
+        let item: MediaItem
+        let index: Int
+    }
 
     private struct SavedQueue: Codable {
         let queue: [MediaItem]
@@ -71,8 +89,7 @@ final class PlaybackController {
             guard self?.playingNative == false, self?.isPreparing == false else { return }
             self?.apply(snapshot)
         }
-        native.onSnapshot = { [weak self] snapshot in self?.apply(snapshot) }
-        native.onFailure = { [weak self] error in self?.recover(error) }
+        observeMain(native)
         if let data = UserDefaults.standard.data(forKey: "savedQueue"),
            let saved = try? JSONDecoder().decode(SavedQueue.self, from: data),
            let item = saved.queue[safe: saved.index] {
@@ -122,6 +139,7 @@ final class PlaybackController {
 
     func togglePlayPause() {
         guard let current else { return }
+        if isPlaying { cancelTransition() }
         if awaitingResume {
             awaitingResume = false
             beginPlayback(current, position: position, video: false, playing: true, trackHistory: true)
@@ -158,6 +176,7 @@ final class PlaybackController {
 
     func applyConnectQueue(_ tracks: [MediaItem], position remotePosition: TimeInterval?, paused: Bool, options: JSONValue?) {
         guard let first = tracks.first else { return }
+        cancelTransition()
         let sameTrack = current?.uri == first.uri
         queue = tracks
         queueIndex = 0
@@ -181,7 +200,19 @@ final class PlaybackController {
         persistQueue()
     }
 
+    func updateConnectQueue(_ tracks: [MediaItem]) {
+        guard let first = tracks.first, first.uri == current?.uri,
+              queueIndex != 0 || queue != tracks else { return }
+        current = first
+        queue = tracks
+        queueIndex = 0
+        historyIndices = []
+        seenQueueIndices = [0]
+        persistQueue()
+    }
+
     func loseConnectPlayback() {
+        cancelTransition()
         opening?.cancel()
         attemptID = UUID()
         native.stop()
@@ -194,6 +225,7 @@ final class PlaybackController {
     }
 
     private func beginPlayback(_ item: MediaItem, position: TimeInterval, video: Bool, playing: Bool, trackHistory: Bool) {
+        cancelTransition()
         requestedVideo = video
         requestedQuality = prefersHighQuality?() == true
         desiredPlaying = playing
@@ -204,6 +236,7 @@ final class PlaybackController {
     }
 
     private func attempt(_ item: MediaItem, at position: TimeInterval, after delay: Duration? = nil) {
+        cancelTransition()
         let previousTask = opening
         opening = nil
         previousTask?.cancel()
@@ -298,6 +331,7 @@ final class PlaybackController {
     }
 
     func resetForSignOut() {
+        cancelTransition()
         continuation?.cancel()
         opening?.cancel()
         attemptID = UUID()
@@ -372,6 +406,7 @@ final class PlaybackController {
     }
 
     func seek(to seconds: TimeInterval) {
+        cancelTransition()
         position = max(0, min(duration, seconds))
         persistQueue()
         updateNowPlayingInfo()
@@ -383,12 +418,17 @@ final class PlaybackController {
 
     func setVolume(_ value: Double) {
         volume = max(0, min(1, value))
-        if playingNative { native.player.volume = Float(volume); return }
+        if playingNative {
+            if fade == nil { native.player.volume = Float(volume) }
+            return
+        }
         Task { await webPlayer.setVolume(volume) }
     }
 
     func addToQueue(_ item: MediaItem) {
         guard item.isPlayable else { return }
+        if editConnectQueue?(.append(item)) == true { return }
+        cancelTransition()
         if queue.isEmpty {
             queue = [item]
             queueIndex = 0
@@ -404,6 +444,7 @@ final class PlaybackController {
     func moveQueueItem(at index: Int, by delta: Int) {
         let destination = index + delta
         guard queue.indices.contains(index), queue.indices.contains(destination) else { return }
+        if editConnectQueue?(.move(index, destination)) == true { return }
         var order = Array(queue.indices)
         order.swapAt(index, destination)
         updateQueue(order: order)
@@ -417,10 +458,12 @@ final class PlaybackController {
 
     func removeQueueItems(at offsets: IndexSet) {
         guard !offsets.contains(queueIndex) || current == nil else { return }
+        if editConnectQueue?(.remove(offsets)) == true { return }
         updateQueue(order: queue.indices.filter { !offsets.contains($0) })
     }
 
     private func updateQueue(order: [Int]) {
+        cancelTransition()
         let updatedIndex = order.firstIndex(of: queueIndex) ?? 0
         seenQueueIndices = Set(seenQueueIndices.compactMap { order.firstIndex(of: $0) })
         historyIndices = historyIndices.compactMap { order.firstIndex(of: $0) }
@@ -430,6 +473,7 @@ final class PlaybackController {
     }
 
     func toggleShuffle() {
+        cancelTransition()
         shuffle.toggle()
         seenQueueIndices = [queueIndex]
         historyIndices = []
@@ -450,6 +494,7 @@ final class PlaybackController {
     }
 
     func cycleRepeatMode() {
+        cancelTransition()
         switch repeatMode {
         case .off: repeatMode = .context
         case .context: repeatMode = .track
@@ -486,9 +531,144 @@ final class PlaybackController {
         isPlaying = snapshot.isPlaying
         position = snapshot.position
         if snapshot.duration > 0 { duration = snapshot.duration }
-        volume = snapshot.volume
         if wasPlaying != isPlaying || abs(position - lastSavedPosition) >= 5 { persistQueue() }
         updateNowPlayingInfo()
+        advanceTransition(snapshot)
+    }
+
+    private func observeMain(_ engine: NativePlayback) {
+        engine.onSnapshot = { [weak self, weak engine] snapshot in
+            guard let self, let engine, self.native === engine else { return }
+            self.apply(snapshot)
+        }
+        engine.onFailure = { [weak self, weak engine] error in
+            guard let self, let engine, self.native === engine else { return }
+            self.recover(error)
+        }
+    }
+
+    func cancelTransition() {
+        nativeGeneration = UUID()
+        prefetch?.cancel()
+        prefetch = nil
+        nextNative?.stop()
+        nextNative = nil
+        previousNative?.stop()
+        previousNative = nil
+        fade?.cancel()
+        fade = nil
+        prepared = nil
+        prefetchTarget = nil
+        fadeStart = false
+        if playingNative { native.player.volume = Float(volume) }
+    }
+
+    private func advanceTransition(_ snapshot: PlaybackSnapshot) {
+        guard playingNative, !playingVideo, !isPreparing, snapshot.isPlaying, fade == nil,
+              current?.kind == .track, !shuffle, repeatMode != .track, isConnectQueue?() != true,
+              let seconds = crossfadeSeconds?(), seconds > 0,
+              let api, let index = nextSequentialIndex(), let next = queue[safe: index], next.kind == .track else { return }
+        if let album = current?.albumURI, album == next.albumURI { return }
+        let remaining = snapshot.duration - snapshot.position
+        let length = TimeInterval(seconds)
+        guard remaining > 0, remaining <= length + 8 else { return }
+        if prefetchTarget != index {
+            prefetchTarget = index
+            let generation = nativeGeneration
+            let engine = NativePlayback()
+            nextNative = engine
+            engine.onFailure = { [weak self, weak engine] _ in
+                guard let self, let engine, self.nextNative === engine else { return }
+                self.prepared = nil
+                self.nextNative?.stop()
+                self.nextNative = nil
+            }
+            prefetch = Task {
+                do {
+                    let media = try await api.resolveMedia(next, video: false, highQuality: prefersHighQuality?() == true)
+                    try Task.checkCancellation()
+                    guard nativeGeneration == generation else { return }
+                    try await engine.open(media, api: api, uri: next.uri, position: 0, playing: false, rate: 1, volume: 0)
+                    guard nativeGeneration == generation, nextNative === engine, !Task.isCancelled else { return }
+                    prepared = PreparedTrack(receiver: engine, media: media, item: next, index: index)
+                } catch {
+                    if nativeGeneration == generation {
+                        nextNative?.stop()
+                        nextNative = nil
+                    }
+                }
+            }
+        }
+        guard remaining <= length, !fadeStart, let prepared, prepared.receiver.readyToPlay else { return }
+        fadeStart = true
+        let generation = nativeGeneration
+        let end = snapshot.duration
+        prepared.receiver.onSnapshot = { [weak self, weak nextEngine = prepared.receiver] incoming in
+            guard let self, let nextEngine, self.nativeGeneration == generation, incoming.isPlaying,
+                  let next = self.prepared, next.receiver === nextEngine else { return }
+            self.startFade(next, actualLength: min(length, max(0.2, end - self.position)))
+        }
+        prepared.receiver.setPlaying(true)
+    }
+
+    private func nextSequentialIndex() -> Int? {
+        let next = queueIndex + 1
+        return queue.indices.contains(next) ? next : (repeatMode == .context && queue.count > 1 ? 0 : nil)
+    }
+
+    private func startFade(_ incoming: PreparedTrack, actualLength: TimeInterval) {
+        guard prepared?.receiver === incoming.receiver,
+              queue[safe: incoming.index] == incoming.item else { cancelTransition(); return }
+        let outgoing = native
+        outgoing.onSnapshot = nil
+        outgoing.onFailure = nil
+        previousNative = outgoing
+        native = incoming.receiver
+        nextNative = nil
+        prepared = nil
+        prefetchTarget = nil
+        fadeStart = false
+        observeMain(native)
+        historyIndices.append(queueIndex)
+        queueIndex = incoming.index
+        seenQueueIndices.insert(incoming.index)
+        current = incoming.item
+        position = max(0, native.player.currentTime().seconds.isFinite ? native.player.currentTime().seconds : 0)
+        duration = TimeInterval(incoming.item.durationMilliseconds ?? 0) / 1_000
+        videoAvailable = incoming.media.videoAvailable
+        bitrate = incoming.media.bitrate
+        started = true
+        desiredPlaying = true
+        takingHistory = false
+        requestedQuality = prefersHighQuality?() == true
+        didDowngrade = false
+        didRecover = false
+        attemptedSeek = 0
+        onTrackStarted?(incoming.item)
+        loadArtwork(for: incoming.item)
+        persistQueue()
+        updateNowPlayingInfo()
+        let clock = ContinuousClock()
+        let start = clock.now
+        let count = Int(ceil(actualLength / 0.05))
+        fade = Task {
+            for tick in 0...count {
+                try? await clock.sleep(until: start.advanced(by: .seconds(Double(tick) * 0.05)))
+                guard !Task.isCancelled else { return }
+                let gain = Self.fadeGains(fraction: Double(tick) / Double(count))
+                native.player.volume = Float(volume * gain.incoming)
+                outgoing.player.volume = Float(volume * gain.outgoing)
+            }
+            outgoing.stop()
+            previousNative = nil
+            native.player.volume = Float(volume)
+            fade = nil
+        }
+    }
+
+    static func fadeGains(fraction: Double) -> (outgoing: Double, incoming: Double) {
+        let value = max(0, min(1, fraction))
+        return (cos(value * .pi / 2), sin(value * .pi / 2))
     }
 
     private func persistQueue() {

@@ -150,6 +150,7 @@ enum SpotifyJSONMapper {
             accentHex: accent
         )
         item.ownerUsername = node.firstString(at: [["ownerV2", "data", "username"], ["owner", "id"]])
+        item.albumURI = node.firstString(at: [["albumOfTrack", "uri"], ["album", "uri"]])
         if let count = object["associationsV3"]?["videoAssociations"]?["totalCount"]?.intValue {
             item.hasVideo = count > 0
         }

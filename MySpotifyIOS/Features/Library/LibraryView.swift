@@ -88,7 +88,7 @@ struct LibraryView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(LibraryFilter.allCases) { filter in
-                    Button(filter.rawValue) { selectedFilter = filter }
+                    Button(LocalizedStringKey(filter.rawValue)) { selectedFilter = filter }
                         .buttonStyle(.borderedProminent)
                         .buttonBorderShape(.capsule)
                         .tint(selectedFilter == filter ? .accentColor : .secondary.opacity(0.2))

@@ -24,6 +24,7 @@ struct MySpotifyIOSApp: App {
                 .environment(model)
                 .environmentObject(webPlayer)
                 .preferredColorScheme(preferredColorScheme)
+                .environment(\.locale, model.preferences.interfaceLanguage.locale)
         }
     }
 

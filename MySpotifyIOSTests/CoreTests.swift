@@ -100,5 +100,46 @@ final class CoreTests: XCTestCase {
         let (_, unknown) = try await client.data(from: url.deletingLastPathComponent().appending(path: "unknown"))
         XCTAssertEqual((unknown as? HTTPURLResponse)?.statusCode, 404)
     }
+
+    @MainActor
+    func testConnectQueueReorderKeepsDelimitersAndTrackIdentity() throws {
+        let data = Data("""
+        [
+          {"uri":"spotify:track:1","uid":"first","provider":"queue"},
+          {"uri":"spotify:delimiter:divider"},
+          {"uri":"spotify:track:1","uid":"second","provider":"context"}
+        ]
+        """.utf8)
+        let rows = try JSONDecoder().decode([JSONValue].self, from: data)
+        let first = MediaItem(uri: "spotify:track:1", name: "One", uid: "first")
+        let second = MediaItem(uri: "spotify:track:1", name: "One", uid: "second")
+        let revised = try XCTUnwrap(ConnectReceiver.reviseQueue(rows, matching: [first, second], action: .move(2, 1)))
+        XCTAssertEqual(revised[0]["uid"]?.stringValue, "second")
+        XCTAssertEqual(revised[0]["provider"]?.stringValue, "queue")
+        XCTAssertEqual(revised[0]["metadata"]?["is_queued"]?.stringValue, "true")
+        XCTAssertEqual(revised[1]["uri"]?.stringValue, "spotify:delimiter:divider")
+        XCTAssertEqual(revised[2]["uid"]?.stringValue, "first")
+        XCTAssertNil(ConnectReceiver.reviseQueue(rows, matching: [second, first], action: .move(2, 1)))
+        XCTAssertNil(ConnectReceiver.reviseQueue(rows, matching: [first, second], action: .move(1, 0)))
+    }
+
+    @MainActor
+    func testConnectPreviousStateRejectsStalePausedFlag() {
+        let value = JSONValue.object(["state_machine_id": .string("machine"), "state_id": .string("state"), "paused": .bool(true)])
+        XCTAssertFalse(ConnectReceiver.previousConflicts(value, machine: "machine", state: "state", paused: true))
+        XCTAssertTrue(ConnectReceiver.previousConflicts(value, machine: "machine", state: "state", paused: false))
+    }
+
+    @MainActor
+    func testCrossfadeUsesEqualPowerGains() {
+        let start = PlaybackController.fadeGains(fraction: 0)
+        let midpoint = PlaybackController.fadeGains(fraction: 0.5)
+        let end = PlaybackController.fadeGains(fraction: 1)
+        XCTAssertEqual(start.outgoing, 1, accuracy: 0.000_1)
+        XCTAssertEqual(start.incoming, 0, accuracy: 0.000_1)
+        XCTAssertEqual(end.outgoing, 0, accuracy: 0.000_1)
+        XCTAssertEqual(end.incoming, 1, accuracy: 0.000_1)
+        XCTAssertEqual(midpoint.outgoing * midpoint.outgoing + midpoint.incoming * midpoint.incoming, 1, accuracy: 0.000_1)
+    }
 }
 

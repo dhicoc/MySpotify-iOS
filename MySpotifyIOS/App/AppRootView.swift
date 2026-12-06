@@ -17,21 +17,21 @@ struct AppRootView: View {
                     HomeView(path: $homePath)
                         .withAppRoutes(path: $homePath)
                 }
-                .tabItem { Label(AppTab.home.title, systemImage: AppTab.home.systemImage) }
+                .tabItem { Label(LocalizedStringKey(AppTab.home.title), systemImage: AppTab.home.systemImage) }
                 .tag(AppTab.home)
 
                 NavigationStack(path: $searchPath) {
                     SearchView(path: $searchPath)
                         .withAppRoutes(path: $searchPath)
                 }
-                .tabItem { Label(AppTab.search.title, systemImage: AppTab.search.systemImage) }
+                .tabItem { Label(LocalizedStringKey(AppTab.search.title), systemImage: AppTab.search.systemImage) }
                 .tag(AppTab.search)
 
                 NavigationStack(path: $libraryPath) {
                     LibraryView(path: $libraryPath)
                         .withAppRoutes(path: $libraryPath)
                 }
-                .tabItem { Label(AppTab.library.title, systemImage: AppTab.library.systemImage) }
+                .tabItem { Label(LocalizedStringKey(AppTab.library.title), systemImage: AppTab.library.systemImage) }
                 .tag(AppTab.library)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
