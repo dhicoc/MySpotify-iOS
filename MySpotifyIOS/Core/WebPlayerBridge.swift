@@ -35,7 +35,12 @@ final class WebPlayerBridge: NSObject, ObservableObject {
         controller.add(self, name: "identity")
         controller.add(self, name: "playback")
         controller.addUserScript(WKUserScript(
-            source: Self.captureScript,
+            source: Self.identityScript,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        ))
+        controller.addUserScript(WKUserScript(
+            source: Self.playbackScript,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         ))
@@ -46,15 +51,12 @@ final class WebPlayerBridge: NSObject, ObservableObject {
         loadWebPlayer()
     }
 
-    func loadWebPlayer(login: Bool = false) {
+    func loadWebPlayer() {
         startTask?.cancel()
         pendingNavigation = nil
         pendingPlaybackURI = nil
         lastError = nil
-        let value = login
-            ? "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F"
-            : "https://open.spotify.com/"
-        guard let url = URL(string: value) else { return }
+        guard let url = URL(string: "https://open.spotify.com/") else { return }
         webView.load(URLRequest(url: url))
     }
 
@@ -223,7 +225,7 @@ final class WebPlayerBridge: NSObject, ObservableObject {
     })()
     """
 
-    private static let captureScript = #"""
+    static let identityScript = #"""
     (() => {
       if (location.hostname !== 'open.spotify.com') return;
       const state = window.__myspotify = window.__myspotify || {};
@@ -277,7 +279,12 @@ final class WebPlayerBridge: NSObject, ObservableObject {
         noteHeader(String(name).toLowerCase(), value);
         return originalSetHeader.apply(this, arguments);
       };
+    })();
+    """#
 
+    private static let playbackScript = #"""
+    (() => {
+      if (location.hostname !== 'open.spotify.com') return;
       let lastMedia;
       window.__myspotifyMedia = () => lastMedia || document.querySelector('audio,video');
       const publish = media => {
@@ -325,7 +332,10 @@ extension WebPlayerBridge: WKScriptMessageHandler {
               origin.protocol == "https", origin.host == "open.spotify.com" else { return }
         switch message.name {
         case "identity":
-            guard let payload = message.body as? [String: Any] else { return }
+            guard !session.isLoginPresented, let payload = message.body as? [String: Any] else { return }
+            if session.isSignedIn, (payload["token"] as? [String: Any])?["isAnonymous"] as? Bool != false {
+                return
+            }
             session.update(from: payload)
         case "playback":
             guard let payload = message.body as? [String: Any] else { return }

@@ -45,15 +45,15 @@ struct AppRootView: View {
 
             if !isWebPlayerPresented {
                 WebPlayerContainer(webView: webPlayer.webView)
-                    .frame(width: loggingIn ? nil : 1, height: loggingIn ? nil : 1)
-                    .frame(maxWidth: loggingIn ? .infinity : nil, maxHeight: loggingIn ? .infinity : nil)
-                    .background(Color(uiColor: .systemBackground))
-                    .safeAreaInset(edge: .top, spacing: 0) {
-                        if loggingIn { SpotifyLoginHeader() }
-                    }
-                    .opacity(loggingIn ? 1 : 0.01)
-                    .allowsHitTesting(loggingIn)
-                    .accessibilityHidden(!loggingIn)
+                    .frame(width: 1, height: 1)
+                    .opacity(0.01)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            if loggingIn {
+                SpotifyLoginSurface(store: webPlayer.webView.configuration.websiteDataStore,
+                                    session: model.session,
+                                    onSignedIn: webPlayer.loadWebPlayer)
             }
         }
         .tint(Color.accentColor)
@@ -85,12 +85,6 @@ struct AppRootView: View {
             if presented {
                 model.playback.isNowPlayingPresented = false
                 isWebPlayerPresented = false
-                webPlayer.loadWebPlayer(login: true)
-            } else {
-                webPlayer.webView.endEditing(true)
-                if webPlayer.webView.url?.host != "open.spotify.com" {
-                    webPlayer.loadWebPlayer()
-                }
             }
         }
         .task(id: model.preferences.connectReceiverEnabled && model.session.isSignedIn ? model.session.accessToken : "") {

@@ -9,9 +9,12 @@ struct WebPlayerContainer: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
 
-struct SpotifyLoginHeader: View {
-    @Environment(AppModel.self) private var model
-    @EnvironmentObject private var webPlayer: WebPlayerBridge
+struct SpotifyLoginSurface: View {
+    let store: WKWebsiteDataStore
+    let session: SpotifySession
+    let onSignedIn: @MainActor () -> Void
+    @State private var lastError: String?
+    @State private var attempt = UUID()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -23,31 +26,113 @@ struct SpotifyLoginHeader: View {
                 .padding(.horizontal, 68)
                 .frame(minHeight: 48)
                 .overlay(alignment: .leading) {
-                    Button("关闭") { model.session.isLoginPresented = false }
+                    Button("关闭") { session.isLoginPresented = false }
                         .padding(.leading)
                         .accessibilityIdentifier("spotify-login-close")
                 }
-                .overlay(alignment: .trailing) {
-                    if webPlayer.isLoading {
-                        ProgressView().controlSize(.small).padding(.trailing)
-                    } else if webPlayer.lastError != nil {
-                        Button {
-                            webPlayer.loadWebPlayer(login: true)
-                        } label: { Image(systemName: "arrow.clockwise") }
-                        .accessibilityLabel("重新加载播放器")
-                        .padding(.trailing)
+            Divider()
+            SpotifyLoginWebView(store: store, session: session, onSignedIn: onSignedIn, lastError: $lastError)
+                .id(attempt)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .top) {
+                    if let lastError {
+                        VStack {
+                            Text(lastError).font(.footnote)
+                            Button("重新加载登录页") {
+                                self.lastError = nil
+                                attempt = UUID()
+                            }
+                        }
+                        .padding(8)
+                        .frame(maxWidth: .infinity)
+                        .background(Color(uiColor: .systemBackground))
                     }
                 }
-            if let error = webPlayer.lastError {
-                Text(error)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal)
-                    .padding(.bottom, 8)
-            }
-            Divider()
         }
         .background(Color(uiColor: .systemBackground))
+    }
+}
+
+private struct SpotifyLoginWebView: UIViewRepresentable {
+    let store: WKWebsiteDataStore
+    let session: SpotifySession
+    let onSignedIn: @MainActor () -> Void
+    @Binding var lastError: String?
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(session: session, onSignedIn: onSignedIn, lastError: $lastError)
+    }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = store
+        configuration.userContentController.add(context.coordinator, name: "identity")
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: WebPlayerBridge.identityScript, injectionTime: .atDocumentStart, forMainFrameOnly: true
+        ))
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.accessibilityIdentifier = "spotify-login-webview"
+        view.navigationDelegate = context.coordinator
+        context.coordinator.view = view
+        let url = URL(string: "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F")!
+        view.load(URLRequest(url: url))
+        return view
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        coordinator.view = nil
+        uiView.navigationDelegate = nil
+        uiView.configuration.userContentController.removeScriptMessageHandler(forName: "identity")
+        uiView.stopLoading()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        weak var view: WKWebView?
+        private let session: SpotifySession
+        private let onSignedIn: @MainActor () -> Void
+        @Binding private var lastError: String?
+
+        init(session: SpotifySession, onSignedIn: @escaping @MainActor () -> Void, lastError: Binding<String?>) {
+            self.session = session
+            self.onSignedIn = onSignedIn
+            _lastError = lastError
+        }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            let origin = message.frameInfo.securityOrigin
+            guard let view, message.webView === view, message.name == "identity",
+                  message.frameInfo.isMainFrame, origin.protocol == "https", origin.host == "open.spotify.com",
+                  session.isLoginPresented, let payload = message.body as? [String: Any],
+                  let token = payload["token"] as? [String: Any],
+                  token["isAnonymous"] as? Bool == false,
+                  let accessToken = token["accessToken"] as? String, !accessToken.isEmpty else { return }
+            session.update(from: payload)
+            if session.isSignedIn, session.accessToken == accessToken {
+                session.isLoginPresented = false
+                onSignedIn()
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            handleFailure(error, from: webView)
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            handleFailure(error, from: webView)
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            guard webView === view, session.isLoginPresented else { return }
+            lastError = String(localized: "登录网页已停止，请重新加载。")
+        }
+
+        private func handleFailure(_ error: Error, from webView: WKWebView) {
+            guard webView === view, session.isLoginPresented, (error as? URLError)?.code != .cancelled else { return }
+            lastError = error.localizedDescription
+        }
     }
 }
 

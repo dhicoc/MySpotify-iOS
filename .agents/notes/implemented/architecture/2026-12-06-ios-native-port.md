@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-项目采用 iOS 17+、SwiftUI 和单一原生应用目标。界面、路由、搜索、资料库、详情页、歌词、队列、设置和系统媒体控制由 Swift 实现；一个贯穿应用生命周期的 `WKWebView` 负责 Spotify 官方登录页、身份捕获和 FairPlay 媒体播放。
+项目采用 iOS 17+、SwiftUI 和单一原生应用目标。界面、路由、搜索、资料库、详情页、歌词、队列、设置和系统媒体控制由 Swift 实现。网页播放器由 `WebPlayerBridge` 持有，登录网页由[独立的 WebView](2026-12-06-login-webview-ownership.md)承载。
 
 `SpotifyAPIClient` 复用上游持久化 GraphQL operation hash 与 spclient 路径，所有请求从 `SpotifySession` 读取 access token 和 client token。查询结果经过 `SpotifyJSONMapper` 进入稳定的 `MediaItem`、`ContentSection` 和 `SpotifyProfile`，SwiftUI 视图不接触 Spotify 原始 JSON。
 
@@ -24,7 +24,6 @@ XcodeGen 将资源目录列入应用目标的 Resources 构建阶段，Swift 使
 - `SpotifyAPIClient` must 是唯一直接访问 Pathfinder、spclient、Spotify Web API 和封面 CDN 的组件。
 - `LyricsService` must 是唯一直接访问 LRCLIB 和网易云歌词回退的组件。
 - `WebPlayerBridge` must 在登录和播放期间保持同一个 `WKWebsiteDataStore.default()`，退出登录时清理 Spotify 网站数据和 Keychain。
-- 登录用根页面内的全屏层。开启和关闭只改变同一 SwiftUI 宿主中 WebView 的布局与交互状态，保留页面导航历史和 Cookie。0.5.0 在 LiveContainer 系宿主打开系统登录弹窗时发生 UIKit 空对象异常，旧逻辑同时从根页面移走 WebView。改动避开这一呈现路径，具体崩溃点需 zContainer 真机复测。
 - SwiftUI 视图 never 直接执行 JavaScript 或拼接 Spotify 内部请求。
 - operation hash 的初始值来自上游快照。服务明确拒绝旧 hash 时，客户端从 Spotify 网页脚本读取可用的新 hash，更新后重试一次。
 
