@@ -142,6 +142,7 @@ struct WebPlayerFullscreenView: View {
     @EnvironmentObject private var webPlayer: WebPlayerBridge
     @State private var subtitles: [LyricsLine] = []
     @State private var showsSubtitles = false
+    @State private var hasLoadedSubtitles = false
     @State private var message: String?
     @AppStorage("videoSubtitleOffsets") private var offsetsData = Data()
 
@@ -162,11 +163,15 @@ struct WebPlayerFullscreenView: View {
             playbackSurface
                 .ignoresSafeArea(edges: .bottom)
                 .overlay(alignment: .bottom) {
-                    if showsSubtitles, let subtitle, !subtitle.text.isEmpty {
+                    if showsSubtitles, (subtitle?.text.isEmpty == false || (hasLoadedSubtitles && subtitles.isEmpty)) {
                         VStack(spacing: 4) {
-                            Text(subtitle.text).bold()
-                            if model.preferences.showTranslations, let translation = subtitle.translation {
-                                Text(translation).font(.caption)
+                            if let subtitle {
+                                Text(subtitle.text).bold()
+                                if model.preferences.showTranslations, let translation = subtitle.translation {
+                                    Text(translation).font(.caption)
+                                }
+                            } else {
+                                Text("没有可同步的歌词").font(.footnote)
                             }
                         }
                         .multilineTextAlignment(.center)
@@ -196,8 +201,8 @@ struct WebPlayerFullscreenView: View {
                                 Button("切换到视频") { switchMedia(true) }
                                 Button("切换到音频") { switchMedia(false) }
                             }
-                            Toggle("显示字幕", isOn: $showsSubtitles)
-                            if showsSubtitles, model.playback.current != nil {
+                            Toggle("显示同步歌词", isOn: $showsSubtitles)
+                            if showsSubtitles, !subtitles.isEmpty {
                                 Button("字幕提前 0.5 秒") { setOffset(offset + 0.5) }
                                 Button("字幕延后 0.5 秒") { setOffset(offset - 0.5) }
                                 Button("重置字幕偏移") { setOffset(0) }
@@ -208,9 +213,13 @@ struct WebPlayerFullscreenView: View {
         }
         .task(id: showsSubtitles ? model.playback.current?.uri : nil) {
             subtitles = []
+            hasLoadedSubtitles = false
             guard showsSubtitles, let current = model.playback.current else { return }
             let result = await model.lyrics.lyrics(for: current)
-            if !Task.isCancelled { subtitles = result }
+            if !Task.isCancelled {
+                subtitles = result.filter(\.isTimed)
+                hasLoadedSubtitles = true
+            }
         }
         .alert("播放模式", isPresented: Binding(
             get: { message != nil }, set: { if !$0 { message = nil } }

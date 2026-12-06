@@ -119,9 +119,11 @@ enum SpotifyJSONMapper {
             ["durationMs"],
             ["duration"]
         ])
+        let restriction = node.firstString(at: [["restrictions", "reason"], ["playability", "reason"]])
         let playable = object["playability"]?["playable"]?.boolValue
+            ?? object["is_playable"]?.boolValue
             ?? object["playable"]?.boolValue
-            ?? true
+            ?? (object["restrictions"]?["reason"]?.stringValue == nil)
         let explicit = object["contentRating"]?["label"]?.stringValue == "EXPLICIT"
             || object["explicit"]?.boolValue == true
         let releaseDate = node.firstString(at: [
@@ -151,6 +153,7 @@ enum SpotifyJSONMapper {
         )
         item.ownerUsername = node.firstString(at: [["ownerV2", "data", "username"], ["owner", "id"]])
         item.albumURI = node.firstString(at: [["albumOfTrack", "uri"], ["album", "uri"]])
+        item.playbackRestriction = restriction
         if let count = object["associationsV3"]?["videoAssociations"]?["totalCount"]?.intValue {
             item.hasVideo = count > 0
         }

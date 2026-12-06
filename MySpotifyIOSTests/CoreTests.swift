@@ -2,6 +2,20 @@ import XCTest
 @testable import MySpotifyIOS
 
 final class CoreTests: XCTestCase {
+    @MainActor
+    func testPodcastEpisodeArtworkUsesLandscapeCard() {
+        XCTAssertEqual(MediaCard.artworkSize(for: .episode), CGSize(width: 240, height: 135))
+        XCTAssertEqual(MediaCard.artworkSize(for: .album), CGSize(width: 150, height: 150))
+    }
+
+    @MainActor
+    func testShazamFailure202IsQualifiedByDomain() {
+        let failure = NSError(domain: "com.apple.ShazamKit", code: 202)
+        XCTAssertTrue(RecognitionView.recognitionErrorMessage(failure).contains("202"))
+        let unrelated = NSError(domain: "Test", code: 202, userInfo: [NSLocalizedDescriptionKey: "Test error"])
+        XCTAssertEqual(RecognitionView.recognitionErrorMessage(unrelated), "Test error")
+    }
+
     func testCastAuthorizationRequiresMatchingPhaseAndSuccessStatus() throws {
         let info = #"{"type":"getInfoResponse","payload":{"deviceID":"device-1","clientID":"client-1","status":101}}"#
         XCTAssertEqual(try CastReply.decode(info, expecting: .info)?.get(),
@@ -55,6 +69,21 @@ final class CoreTests: XCTestCase {
         let items = SpotifyJSONMapper.mediaItems(from: json)
         XCTAssertEqual(items.map(\.uri), ["spotify:track:abc", "spotify:album:def"])
         XCTAssertEqual(items[0].durationMilliseconds, 180_000)
+    }
+
+    func testExplicitRatingDoesNotOverrideSpotifyPlayability() throws {
+        let data = Data("""
+        {"items":[
+          {"uri":"spotify:track:allowed","name":"Allowed","contentRating":{"label":"EXPLICIT"},"playability":{"playable":true}},
+          {"uri":"spotify:track:blocked","name":"Blocked","explicit":true,"is_playable":false,"restrictions":{"reason":"explicit"}},
+          {"uri":"spotify:track:restricted","name":"Restricted","explicit":true,"restrictions":{"reason":"explicit"}},
+          {"uri":"spotify:track:ratingOnly","name":"Rating Only","explicit":true}
+        ]}
+        """.utf8)
+        let items = SpotifyJSONMapper.mediaItems(from: try JSONDecoder().decode(JSONValue.self, from: data))
+        XCTAssertEqual(items.map(\.explicit), [true, true, true, true])
+        XCTAssertEqual(items.map(\.isPlayable), [true, false, false, true])
+        XCTAssertEqual(items[1].playbackRestriction, "explicit")
     }
 
     func testPlaylistItemsKeepOccurrenceUIDAndDuration() throws {

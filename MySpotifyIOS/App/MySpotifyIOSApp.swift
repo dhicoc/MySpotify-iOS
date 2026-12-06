@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct MySpotifyIOSApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var model: AppModel
     @StateObject private var webPlayer: WebPlayerBridge
 
@@ -25,6 +26,9 @@ struct MySpotifyIOSApp: App {
                 .environmentObject(webPlayer)
                 .preferredColorScheme(preferredColorScheme)
                 .environment(\.locale, model.preferences.interfaceLanguage.locale)
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active { model.playback.checkSleepTimerDeadline() }
+                }
         }
     }
 

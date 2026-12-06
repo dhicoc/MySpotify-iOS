@@ -69,7 +69,7 @@ struct ItemDetailView: View {
     private var header: some View {
         VStack(spacing: 16) {
             ArtworkView(url: item.imageURL, cornerRadius: 16, kind: item.kind)
-                .frame(width: 240, height: 240)
+                .frame(width: 240, height: item.kind == .episode ? 135 : 240)
                 .shadow(color: .black.opacity(0.22), radius: 24, y: 10)
             VStack(spacing: 6) {
                 Text(title).font(.title.bold()).multilineTextAlignment(.center)

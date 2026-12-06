@@ -71,6 +71,7 @@ struct NowPlayingView: View {
                         progress
                         controls
                         secondaryControls
+                        sleepTimerControl
                         Picker("面板", selection: $pane) {
                             ForEach(PlayerPane.allCases) { tab in
                                 Text(LocalizedStringKey(tab == .lyrics && model.playback.current?.kind == .episode ? "逐字稿" : tab.rawValue)).tag(tab)
@@ -95,10 +96,7 @@ struct NowPlayingView: View {
                     Button { dismiss() } label: { Image(systemName: "chevron.down") }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        if model.playback.videoAvailable, !model.playback.playingVideo { model.playback.switchVideo(true) }
-                        showWebPlayer()
-                    } label: { Image(systemName: "play.rectangle.fill") }
+                    Button(action: showWebPlayer) { Image(systemName: "arrow.up.left.and.arrow.down.right") }
                     .accessibilityLabel("打开全屏播放器")
                 }
             }
@@ -118,7 +116,7 @@ struct NowPlayingView: View {
     private var artwork: some View {
         ArtworkView(url: model.playback.current?.imageURL, cornerRadius: 18, kind: model.playback.current?.kind ?? .track)
             .frame(maxWidth: 360)
-            .aspectRatio(1, contentMode: .fit)
+            .aspectRatio(model.playback.current?.kind == .episode ? 16.0 / 9.0 : 1, contentMode: .fit)
             .padding(.horizontal, 30)
             .shadow(color: .black.opacity(0.28), radius: 28, y: 14)
     }
@@ -129,6 +127,16 @@ struct NowPlayingView: View {
                 .font(.title2.bold()).lineLimit(2).multilineTextAlignment(.center)
             Text(model.playback.current?.subtitle ?? "")
                 .foregroundStyle(.secondary).lineLimit(1)
+            if model.playback.canWatchMusicVideo {
+                Button {
+                    if !model.playback.playingVideo { model.playback.switchVideo(true) }
+                    showWebPlayer()
+                } label: {
+                    Label("看 MV", systemImage: "play.rectangle.fill")
+                }
+                .buttonStyle(.bordered)
+                .disabled(model.playback.isPreparing)
+            }
             if let bitrate = model.playback.bitrate, bitrate > 0 {
                 Text("\(bitrate / 1_000) kbps").font(.caption).foregroundStyle(.secondary)
             }
@@ -202,6 +210,36 @@ struct NowPlayingView: View {
         }
         .font(.title3)
         .padding(.horizontal, 42)
+    }
+
+    private var sleepTimerControl: some View {
+        Menu {
+            ForEach([5, 15, 30, 45, 60], id: \.self) { minutes in
+                Button {
+                    model.playback.scheduleSleepTimer(minutes: minutes)
+                } label: {
+                    Text("\(minutes) 分钟")
+                }
+            }
+            Button("播完当前曲目后停止") { model.playback.stopAfterCurrentItem() }
+            if model.playback.sleepTimer != nil {
+                Button("取消定时", role: .cancel) { model.playback.cancelSleepTimer() }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Label("睡眠定时", systemImage: "moon")
+                if let timer = model.playback.sleepTimer {
+                    switch timer {
+                    case .deadline(let deadline):
+                        Text(deadline, style: .timer).monospacedDigit()
+                    case .endOfItem:
+                        Text("当前曲目结束")
+                    }
+                }
+            }
+            .font(.footnote)
+        }
+        .disabled(model.playback.current == nil)
     }
 
     private var progressBinding: Binding<Double> {

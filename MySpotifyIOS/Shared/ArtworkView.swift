@@ -8,10 +8,12 @@ struct ArtworkView: View {
     @State private var imageURL: URL?
 
     var body: some View {
-        Group {
+        placeholder.overlay {
             if let image, imageURL == url {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else { placeholder }
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: kind == .episode ? .fit : .fill)
+            }
         }
         .task(id: url) {
             guard let url else { image = nil; imageURL = nil; return }
@@ -82,10 +84,15 @@ struct SectionCarousel: View {
 struct MediaCard: View {
     let item: MediaItem
 
+    static func artworkSize(for kind: SpotifyItemKind) -> CGSize {
+        kind == .episode ? CGSize(width: 240, height: 135) : CGSize(width: 150, height: 150)
+    }
+
     var body: some View {
+        let size = Self.artworkSize(for: item.kind)
         VStack(alignment: .leading, spacing: 7) {
             ArtworkView(url: item.imageURL, kind: item.kind)
-                .frame(width: 150, height: 150)
+                .frame(width: size.width, height: size.height)
                 .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
             Text(item.name)
                 .font(.subheadline.weight(.semibold))
@@ -96,7 +103,7 @@ struct MediaCard: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
-        .frame(width: 150, alignment: .leading)
+        .frame(width: size.width, alignment: .leading)
         .contentShape(Rectangle())
     }
 }
@@ -127,6 +134,13 @@ struct TrackRow: View {
                         }
                     }
                     Text(item.subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    if !item.playable {
+                        Text(LocalizedStringKey(item.playbackRestriction?.lowercased() == "explicit"
+                             ? "Spotify 内容设置限制播放"
+                             : "Spotify 标记为不可播放"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Spacer()
                 if let milliseconds = item.durationMilliseconds {

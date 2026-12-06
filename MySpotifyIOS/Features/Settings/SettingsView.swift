@@ -32,6 +32,7 @@ struct SettingsView: View {
                 Toggle("自动续播", isOn: $preferences.autoplay)
                 Toggle("显示歌词翻译", isOn: $preferences.showTranslations)
                 Toggle("优先使用高码率", isOn: $preferences.highQuality)
+                Link("Spotify 儿童不宜内容设置", destination: URL(string: "https://support.spotify.com/us/article/explicit-content/")!)
                 Picker("交叉淡入淡出", selection: $preferences.crossfadeSeconds) {
                     Text("关闭").tag(0)
                     ForEach(1...12, id: \.self) { seconds in Text(AppLanguage.format("%lld 秒", Int64(seconds))).tag(seconds) }

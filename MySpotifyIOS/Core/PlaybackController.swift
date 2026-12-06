@@ -31,7 +31,17 @@ final class PlaybackController {
     private(set) var playingNative = false
     private(set) var bitrate: Int?
     private(set) var isPreparing = false
+    private(set) var sleepTimer: SleepTimer?
+    @ObservationIgnored private var sleepTask: Task<Void, Never>?
     var nativePlayer: AVPlayer { native.player }
+    var canWatchMusicVideo: Bool {
+        current?.kind == .track && videoAvailable && (started || playingVideo)
+    }
+
+    enum SleepTimer: Equatable {
+        case deadline(Date)
+        case endOfItem
+    }
 
     private let webPlayer: WebPlayerBridge
     private var native = NativePlayback()
@@ -96,6 +106,7 @@ final class PlaybackController {
             queue = saved.queue
             queueIndex = saved.index
             current = item
+            videoAvailable = item.hasVideo == true
             position = saved.position
             duration = max(saved.position, TimeInterval(item.durationMilliseconds ?? 0) / 1_000)
             awaitingResume = true
@@ -117,6 +128,7 @@ final class PlaybackController {
 
     func playQueueItem(at index: Int) {
         guard let item = queue[safe: index] else { return }
+        if sleepTimer == .endOfItem { cancelSleepTimer() }
         continuation?.cancel()
         if started, queueIndex != index { historyIndices.append(queueIndex) }
         queueIndex = index
@@ -174,10 +186,63 @@ final class PlaybackController {
         beginPlayback(current, position: position, video: enabled, playing: isPlaying, trackHistory: false)
     }
 
+    func scheduleSleepTimer(minutes: Int) {
+        cancelSleepTimer()
+        let delay = TimeInterval(minutes * 60)
+        sleepTimer = .deadline(Date().addingTimeInterval(delay))
+        sleepTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            self?.pauseForSleepTimer()
+        }
+    }
+
+    func stopAfterCurrentItem() {
+        guard current != nil else { return }
+        cancelSleepTimer()
+        cancelTransition()
+        sleepTimer = .endOfItem
+    }
+
+    func cancelSleepTimer() {
+        sleepTask?.cancel()
+        sleepTask = nil
+        sleepTimer = nil
+    }
+
+    func checkSleepTimerDeadline() {
+        if case .deadline(let deadline)? = sleepTimer, deadline <= Date() {
+            pauseForSleepTimer()
+        }
+    }
+
+    private func pauseForSleepTimer() {
+        cancelSleepTimer()
+        cancelTransition()
+        continuation?.cancel()
+        desiredPlaying = false
+        if isPreparing {
+            opening?.cancel()
+            attemptID = UUID()
+            native.stop()
+            playingNative = false
+            isPreparing = false
+            awaitingResume = current != nil
+        } else if playingNative {
+            native.setPlaying(false)
+        } else if current != nil {
+            Task { await webPlayer.pausePlayback() }
+        }
+        isPlaying = false
+        persistQueue()
+        updateNowPlayingInfo()
+    }
+
     func applyConnectQueue(_ tracks: [MediaItem], position remotePosition: TimeInterval?, paused: Bool, options: JSONValue?) {
         guard let first = tracks.first else { return }
         cancelTransition()
         let sameTrack = current?.uri == first.uri
+        if !sameTrack, sleepTimer == .endOfItem { cancelSleepTimer() }
         queue = tracks
         queueIndex = 0
         seenQueueIndices = [0]
@@ -193,6 +258,10 @@ final class PlaybackController {
         } else {
             let at = remotePosition ?? (sameTrack ? position : 0)
             current = first
+            if !sameTrack {
+                videoAvailable = first.hasVideo == true
+                playingVideo = false
+            }
             duration = TimeInterval(first.durationMilliseconds ?? 0) / 1_000
             if !sameTrack { loadArtwork(for: first) }
             beginPlayback(first, position: at, video: false, playing: !paused, trackHistory: !sameTrack || !started)
@@ -212,6 +281,7 @@ final class PlaybackController {
     }
 
     func loseConnectPlayback() {
+        cancelSleepTimer()
         cancelTransition()
         opening?.cancel()
         attemptID = UUID()
@@ -303,6 +373,7 @@ final class PlaybackController {
         }
         if requestedVideo, !didRecover, case MediaFailure.noVideo = error {
             requestedVideo = false
+            videoAvailable = false
             didRecover = true
             attempt(current, at: at)
             mediaFailure?(error.localizedDescription)
@@ -331,6 +402,7 @@ final class PlaybackController {
     }
 
     func resetForSignOut() {
+        cancelSleepTimer()
         cancelTransition()
         continuation?.cancel()
         opening?.cancel()
@@ -505,6 +577,15 @@ final class PlaybackController {
 
     private func apply(_ snapshot: PlaybackSnapshot) {
         guard let current, current.uri == snapshot.uri, !awaitingResume else { return }
+        if case .deadline(let deadline)? = sleepTimer, deadline <= Date() {
+            if snapshot.ended {
+                started = false
+                position = 0
+                awaitingResume = true
+            }
+            pauseForSleepTimer()
+            return
+        }
         if snapshot.isPlaying && !started {
             started = true
             if takingHistory { onTrackStarted?(current) }
@@ -523,6 +604,11 @@ final class PlaybackController {
             position = 0
             persistQueue()
             updateNowPlayingInfo()
+            if sleepTimer == .endOfItem {
+                awaitingResume = true
+                pauseForSleepTimer()
+                return
+            }
             playNext(ended: true)
             return
         }
@@ -565,6 +651,7 @@ final class PlaybackController {
 
     private func advanceTransition(_ snapshot: PlaybackSnapshot) {
         guard playingNative, !playingVideo, !isPreparing, snapshot.isPlaying, fade == nil,
+              sleepTimer != .endOfItem,
               current?.kind == .track, !shuffle, repeatMode != .track, isConnectQueue?() != true,
               let seconds = crossfadeSeconds?(), seconds > 0,
               let api, let index = nextSequentialIndex(), let next = queue[safe: index], next.kind == .track else { return }

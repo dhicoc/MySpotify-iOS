@@ -81,6 +81,7 @@ struct MediaItem: Codable, Hashable, Identifiable {
     var ownerUsername: String? = nil
     var hasVideo: Bool? = nil
     var albumURI: String? = nil
+    var playbackRestriction: String? = nil
 
     var id: String { uid.map { uri + "#" + $0 } ?? uri }
     var spotifyID: String { uri.split(separator: ":").last.map(String.init) ?? uri }

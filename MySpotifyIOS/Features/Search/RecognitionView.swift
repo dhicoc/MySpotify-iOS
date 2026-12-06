@@ -5,7 +5,7 @@ import SwiftUI
 struct RecognitionView: View {
     @Environment(AppModel.self) private var model
     @Binding var path: [AppRoute]
-    @State private var session = SHManagedSession()
+    @State private var session: SHManagedSession?
     @State private var job: Task<Void, Never>?
     @State private var isListening = false
     @State private var matchTitle: String?
@@ -24,6 +24,12 @@ struct RecognitionView: View {
                     Button { start() } label: { Label("开始识曲", systemImage: "mic.fill") }
                 }
                 if let message { Text(message).foregroundStyle(.secondary) }
+            }
+            Section {
+                Text("也可以在 iPhone 控制中心使用「音乐识别」，然后回到 MySpotify 搜索歌名。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Link("查看系统识曲用法", destination: URL(string: "https://support.apple.com/zh-cn/118570")!)
             }
             if let matchTitle {
                 Section("识别结果") {
@@ -51,6 +57,8 @@ struct RecognitionView: View {
     }
 
     private func start() {
+        let attempt = SHManagedSession()
+        session = attempt
         isListening = true
         matchTitle = nil
         matchArtist = nil
@@ -58,13 +66,20 @@ struct RecognitionView: View {
         tracks = []
         message = nil
         job = Task {
-            defer { if !Task.isCancelled { isListening = false; job = nil } }
+            defer {
+                attempt.cancel()
+                if !Task.isCancelled {
+                    isListening = false
+                    job = nil
+                    session = nil
+                }
+            }
             guard await AVAudioApplication.requestRecordPermission() else {
                 if !Task.isCancelled { message = "麦克风权限未授权。" }
                 return
             }
             guard !Task.isCancelled else { return }
-            let result = await session.result()
+            let result = await attempt.result()
             guard !Task.isCancelled else { return }
             switch result {
             case .match(let match):
@@ -84,7 +99,7 @@ struct RecognitionView: View {
             case .noMatch:
                 message = "没有匹配到曲目。"
             case .error(let error, _):
-                message = error.localizedDescription
+                message = Self.recognitionErrorMessage(error)
             @unknown default:
                 message = "识别服务返回了未知结果。"
             }
@@ -94,7 +109,16 @@ struct RecognitionView: View {
     private func stop() {
         job?.cancel()
         job = nil
-        session.cancel()
+        session?.cancel()
+        session = nil
         isListening = false
+    }
+
+    static func recognitionErrorMessage(_ error: Error) -> String {
+        let cause = error as NSError
+        if cause.domain == "com.apple.ShazamKit", cause.code == 202 {
+            return AppLanguage.text("Shazam 匹配请求失败（202）。请检查网络；侧载时也需确认实际签名的 App ID 已启用 ShazamKit。")
+        }
+        return error.localizedDescription
     }
 }
