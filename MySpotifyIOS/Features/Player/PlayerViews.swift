@@ -490,7 +490,7 @@ struct DevicesView: View {
         castTask = Task {
             defer { busy = false; castPhase = nil; castTask = nil }
             do {
-                _ = try await castWake.wake(speaker, api: model.api, local: localPlayback) { castPhase = $0 }
+                _ = try await castWake.wake(speaker, api: model.api, local: { localPlayback }) { castPhase = $0 }
                 model.playback.loseConnectPlayback()
                 await load()
             } catch {

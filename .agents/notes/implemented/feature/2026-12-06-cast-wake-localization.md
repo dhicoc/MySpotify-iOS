@@ -21,7 +21,7 @@ Status: implemented
 
 ## Consequences
 
-使用 SDK 会增加应用包大小，发布签名时要同时签署其动态框架。第三方 Spotify 接收器对 Sender SDK 的自定义频道、设备授权、上线与断开后的播放行为需用真机和实体音箱验收。
+使用 SDK 会增加应用包大小，发布签名时要同时签署其动态框架。授权和切换完成后让 SDK 保活，授权频道从会话移除。第三方 Spotify 接收器对 Sender SDK 的自定义频道、设备授权、上线及播放行为需用真机和实体音箱验收。
 
 ## Verification
 

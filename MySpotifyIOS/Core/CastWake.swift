@@ -5,14 +5,15 @@ enum CastWakeError: LocalizedError, Equatable {
     case notDiscovered, launchRejected, channelUnavailable, denied, timeout, notOnline
 
     var errorDescription: String? {
-        AppLanguage.text(switch self {
+        let key = switch self {
         case .notDiscovered: "Google Cast 尚未识别到这台设备。"
         case .launchRejected: "无法启动音箱上的 Spotify 接收器。"
         case .channelUnavailable: "Spotify Cast 授权频道不可用。"
         case .denied: "音箱未接受 Spotify 授权。"
         case .timeout: "等待 Cast 音箱响应超时。"
         case .notOnline: "音箱已授权，但还未在 Spotify 设备列表上线。"
-        })
+        }
+        return AppLanguage.text(key)
     }
 }
 
@@ -51,7 +52,7 @@ final class CastWake {
         if let operation { finish(operation) }
     }
 
-    func wake(_ speaker: CastDiscovery.Speaker, api: SpotifyAPIClient, local: LocalPlayback?, phase: (Phase) -> Void) async throws -> String {
+    func wake(_ speaker: CastDiscovery.Speaker, api: SpotifyAPIClient, local: () -> LocalPlayback?, phase: (Phase) -> Void) async throws -> String {
         startDiscovery()
         guard let context, operation == nil else { throw CastWakeError.launchRejected }
         let generation = UUID()
@@ -108,15 +109,19 @@ final class CastWake {
                 let devices = try await api.devices()
                 try check(generation)
                 if let id = Self.authorizedTarget(deviceID, devices: devices)?.id {
-                    if let local { try await api.startCastPlayback(on: id, local: local) }
+                    if let local = local() { try await api.startCastPlayback(on: id, local: local) }
                     else { try await api.transferPlayback(to: id) }
+                    startedDevice = nil
                     return id
                 }
             } catch SpotifyAPIClient.APIError.status(let status, _) where [403, 404].contains(status) {
                 // The signed-in Connect transfer can work when the public Web API is unavailable.
                 try check(generation)
             }
-            if try await api.transferToAuthorizedCast(deviceID, local: local) { return deviceID }
+            if try await api.transferToAuthorizedCast(deviceID, local: local()) {
+                startedDevice = nil
+                return deviceID
+            }
             try await Task.sleep(for: .seconds(1))
         } while clock.now < deadline
         throw CastWakeError.notOnline
