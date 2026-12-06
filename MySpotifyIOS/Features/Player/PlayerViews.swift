@@ -95,8 +95,11 @@ struct NowPlayingView: View {
                     Button { dismiss() } label: { Image(systemName: "chevron.down") }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: showWebPlayer) { Image(systemName: "play.rectangle.fill") }
-                        .accessibilityLabel("打开 Spotify 网页播放器")
+                    Button {
+                        if model.playback.videoAvailable, !model.playback.playingVideo { model.playback.switchVideo(true) }
+                        showWebPlayer()
+                    } label: { Image(systemName: "play.rectangle.fill") }
+                    .accessibilityLabel("打开全屏播放器")
                 }
             }
             .sheet(isPresented: $isDevicesPresented) { DevicesView() }
@@ -126,6 +129,10 @@ struct NowPlayingView: View {
                 .font(.title2.bold()).lineLimit(2).multilineTextAlignment(.center)
             Text(model.playback.current?.subtitle ?? "")
                 .foregroundStyle(.secondary).lineLimit(1)
+            if let bitrate = model.playback.bitrate, bitrate > 0 {
+                Text("\(bitrate / 1_000) kbps").font(.caption).foregroundStyle(.secondary)
+            }
+            if model.playback.isPreparing { ProgressView("正在准备媒体…").controlSize(.small) }
         }
         .padding(.horizontal)
     }

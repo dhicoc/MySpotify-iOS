@@ -8,6 +8,7 @@ final class SpotifyAPIClient {
         case invalidResponse
         case status(Int, String)
         case graphql(String)
+        case rateLimited(String?)
 
         var errorDescription: String? {
             switch self {
@@ -16,11 +17,14 @@ final class SpotifyAPIClient {
             case .invalidResponse: "Spotify 返回了无法识别的数据"
             case .status(let code, let message): "Spotify 请求失败（\(code)）：\(message)"
             case .graphql(let message): message
+            case .rateLimited: "Spotify 播放请求过多，已暂时限流。"
             }
         }
     }
 
     private let session: SpotifySession
+    var renewMediaSession: ((String) async -> Bool)?
+    private var fairPlayCertificate: Data?
     private var urlSession: URLSession { NetworkSettings.session }
     private let pathfinderURL = URL(string: "https://api-partner.spotify.com/pathfinder/v2/query")!
     private let spclientURL = URL(string: "https://spclient.wg.spotify.com")!
@@ -31,6 +35,48 @@ final class SpotifyAPIClient {
 
     init(session: SpotifySession) {
         self.session = session
+    }
+
+    func mediaData(_ url: URL, accept: String = "application/json", challenge: Data? = nil) async throws -> Data {
+        guard url.scheme == "https", url.host == "spclient.wg.spotify.com" else { throw MediaFailure.invalidManifest }
+        if !session.isSignedIn {
+            if !session.isAnonymous { _ = await renewMediaSession?(session.accessToken) }
+            guard session.isSignedIn else {
+                session.requireLogin()
+                throw APIError.signedOut
+            }
+        }
+        for attempt in 0...1 {
+            let token = session.accessToken
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+            request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+            request.setValue("https://open.spotify.com/", forHTTPHeaderField: "Referer")
+            request.setValue(accept, forHTTPHeaderField: "Accept")
+            request.setValue("WebPlayer", forHTTPHeaderField: "app-platform")
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            if !session.clientToken.isEmpty { request.setValue(session.clientToken, forHTTPHeaderField: "client-token") }
+            if let challenge {
+                request.httpMethod = "POST"
+                request.httpBody = challenge
+                request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            }
+            let (data, response) = try await urlSession.data(for: request)
+            guard let response = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+            if response.statusCode == 200 { return data }
+            if response.statusCode == 401, attempt == 0, await renewMediaSession?(token) == true { continue }
+            if response.statusCode == 429 { throw APIError.rateLimited(response.value(forHTTPHeaderField: "Retry-After")) }
+            throw APIError.status(response.statusCode, HTTPURLResponse.localizedString(forStatusCode: response.statusCode))
+        }
+        throw APIError.signedOut
+    }
+
+    func applicationCertificate() async throws -> Data {
+        if let fairPlayCertificate { return fairPlayCertificate }
+        let data = try await mediaData(URL(string: "https://spclient.wg.spotify.com/fairplay-license/v1/application-certificate")!,
+                                       accept: "application/octet-stream")
+        guard !data.isEmpty else { throw MediaFailure.invalidCertificate }
+        fairPlayCertificate = data
+        return data
     }
 
     func home(facet: String = "") async throws -> [ContentSection] {

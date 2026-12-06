@@ -20,8 +20,27 @@ final class PlaybackController {
     var isNowPlayingPresented = false
     var onTrackStarted: ((MediaItem) -> Void)?
     var recommend: ((MediaItem) async -> [MediaItem])?
+    var mediaFailure: ((String) -> Void)?
+    var api: SpotifyAPIClient?
+    var prefersHighQuality: (() -> Bool)?
+    private(set) var videoAvailable = false
+    private(set) var playingVideo = false
+    private(set) var playingNative = false
+    private(set) var bitrate: Int?
+    private(set) var isPreparing = false
+    var nativePlayer: AVPlayer { native.player }
 
     private let webPlayer: WebPlayerBridge
+    private let native = NativePlayback()
+    private var opening: Task<Void, Never>?
+    private var attemptID = UUID()
+    private var requestedVideo = false
+    private var requestedQuality = false
+    private var didDowngrade = false
+    private var didRecover = false
+    private var desiredPlaying = true
+    private var takingHistory = true
+    private var attemptedSeek: TimeInterval = 0
     private var started = false
     private var awaitingResume = false
     private var resumePosition: TimeInterval?
@@ -49,8 +68,11 @@ final class PlaybackController {
     init(webPlayer: WebPlayerBridge) {
         self.webPlayer = webPlayer
         webPlayer.onPlaybackSnapshot = { [weak self] snapshot in
+            guard self?.playingNative == false, self?.isPreparing == false else { return }
             self?.apply(snapshot)
         }
+        native.onSnapshot = { [weak self] snapshot in self?.apply(snapshot) }
+        native.onFailure = { [weak self] error in self?.recover(error) }
         if let data = UserDefaults.standard.data(forKey: "savedQueue"),
            let saved = try? JSONDecoder().decode(SavedQueue.self, from: data),
            let item = saved.queue[safe: saved.index] {
@@ -89,25 +111,165 @@ final class PlaybackController {
         duration = TimeInterval(item.durationMilliseconds ?? 0) / 1_000
         position = 0
         isPlaying = false
+        videoAvailable = item.hasVideo == true
+        playingVideo = false
+        bitrate = nil
         loadArtwork(for: item)
         persistQueue()
         updateNowPlayingInfo()
-        webPlayer.play(uri: item.uri)
+        beginPlayback(item, position: 0, video: false, playing: true, trackHistory: true)
     }
 
     func togglePlayPause() {
         guard let current else { return }
         if awaitingResume {
             awaitingResume = false
-            resumePosition = position
-            webPlayer.play(uri: current.uri)
+            beginPlayback(current, position: position, video: false, playing: true, trackHistory: true)
+            return
+        }
+        if isPreparing {
+            desiredPlaying.toggle()
+            if !desiredPlaying {
+                opening?.cancel()
+                attemptID = UUID()
+                native.stop()
+                playingNative = false
+                isPreparing = false
+                awaitingResume = true
+            }
+            return
+        }
+        if playingNative {
+            desiredPlaying = !isPlaying
+            native.toggle()
+            return
+        }
+        if !started {
+            beginPlayback(current, position: position, video: playingVideo, playing: true, trackHistory: true)
             return
         }
         Task { await webPlayer.togglePlayPause() }
     }
 
+    func switchVideo(_ enabled: Bool) {
+        guard let current, enabled != playingVideo, !isPreparing, started else { return }
+        beginPlayback(current, position: position, video: enabled, playing: isPlaying, trackHistory: false)
+    }
+
+    private func beginPlayback(_ item: MediaItem, position: TimeInterval, video: Bool, playing: Bool, trackHistory: Bool) {
+        requestedVideo = video
+        requestedQuality = prefersHighQuality?() == true
+        desiredPlaying = playing
+        didDowngrade = false
+        didRecover = false
+        takingHistory = trackHistory
+        attempt(item, at: position)
+    }
+
+    private func attempt(_ item: MediaItem, at position: TimeInterval, after delay: Duration? = nil) {
+        let previousTask = opening
+        opening = nil
+        previousTask?.cancel()
+        native.stop()
+        attemptedSeek = position
+        let id = UUID()
+        attemptID = id
+        playingNative = false
+        isPreparing = true
+        started = false
+        isPlaying = false
+        self.position = position
+        updateNowPlayingInfo()
+        guard let api else {
+            isPreparing = false
+            mediaFailure?("播放器服务尚未就绪。")
+            return
+        }
+        opening = Task {
+            do {
+                await webPlayer.pausePlayback()
+                if let delay { try await Task.sleep(for: delay) }
+                let media = try await api.resolveMedia(item, video: requestedVideo, highQuality: requestedQuality && !didDowngrade)
+                try Task.checkCancellation()
+                guard attemptID == id else { return }
+                videoAvailable = media.videoAvailable
+                playingVideo = requestedVideo
+                bitrate = media.bitrate
+                playingNative = true
+                try await native.open(media, api: api, uri: item.uri, position: position,
+                                      playing: desiredPlaying, rate: item.kind == .episode ? rate : 1,
+                                      volume: volume)
+                guard attemptID == id, !Task.isCancelled else { return }
+                isPreparing = false
+            } catch {
+                if attemptID == id, !Task.isCancelled { recover(error) }
+            }
+        }
+    }
+
+    private func recover(_ error: Error) {
+        guard let current else { return }
+        let at = started ? position : attemptedSeek
+        if case SpotifyAPIClient.APIError.status(403, _) = error, requestedQuality,
+           !requestedVideo, !didDowngrade, (bitrate ?? 0) > 128_000 {
+            didDowngrade = true
+            takingHistory = takingHistory && !started
+            attempt(current, at: at)
+            return
+        }
+        if !didRecover && shouldRetry(error) {
+            didRecover = true
+            let seconds: Double
+            if case SpotifyAPIClient.APIError.rateLimited(let value) = error {
+                seconds = value.flatMap(Double.init) ?? 15
+            } else {
+                seconds = 2
+            }
+            if seconds <= 60 {
+                takingHistory = takingHistory && !started
+                attempt(current, at: at, after: .seconds(max(1, seconds)))
+                return
+            }
+        }
+        if requestedVideo, !didRecover, case MediaFailure.noVideo = error {
+            requestedVideo = false
+            didRecover = true
+            attempt(current, at: at)
+            mediaFailure?(error.localizedDescription)
+            return
+        }
+        native.stop()
+        opening?.cancel()
+        opening = nil
+        playingNative = false
+        isPreparing = false
+        isPlaying = false
+        awaitingResume = true
+        position = at
+        persistQueue()
+        updateNowPlayingInfo()
+        if case SpotifyAPIClient.APIError.signedOut = error { return }
+        mediaFailure?(error.localizedDescription)
+    }
+
+    private func shouldRetry(_ error: Error) -> Bool {
+        if case SpotifyAPIClient.APIError.rateLimited = error { return true }
+        if case SpotifyAPIClient.APIError.status(let code, _) = error, (500...599).contains(code) { return true }
+        let error = error as NSError
+        return error.domain == NSURLErrorDomain
+            || (error.domain == AVFoundationErrorDomain && error.code == AVError.Code.contentIsProtected.rawValue)
+    }
+
     func resetForSignOut() {
         continuation?.cancel()
+        opening?.cancel()
+        attemptID = UUID()
+        native.stop()
+        isPreparing = false
+        playingNative = false
+        playingVideo = false
+        videoAvailable = false
+        bitrate = nil
         artworkTask?.cancel()
         current = nil
         queue = []
@@ -178,11 +340,13 @@ final class PlaybackController {
         updateNowPlayingInfo()
         guard !awaitingResume else { return }
         let position = self.position
+        if playingNative { native.seek(position); return }
         Task { await webPlayer.seek(to: position) }
     }
 
     func setVolume(_ value: Double) {
         volume = max(0, min(1, value))
+        if playingNative { native.player.volume = Float(volume); return }
         Task { await webPlayer.setVolume(volume) }
     }
 
@@ -239,6 +403,11 @@ final class PlaybackController {
         guard current?.kind == .episode else { return }
         rate = value
         UserDefaults.standard.set(value, forKey: "podcastRate")
+        if playingNative {
+            native.setRate(value)
+            updateNowPlayingInfo()
+            return
+        }
         Task { await webPlayer.setRate(value) }
         updateNowPlayingInfo()
     }
@@ -256,12 +425,14 @@ final class PlaybackController {
         guard let current, current.uri == snapshot.uri, !awaitingResume else { return }
         if snapshot.isPlaying && !started {
             started = true
-            onTrackStarted?(current)
+            if takingHistory { onTrackStarted?(current) }
             let resume = resumePosition
             resumePosition = nil
-            Task {
-                await webPlayer.setRate(current.kind == .episode ? rate : 1)
-                if let resume { await webPlayer.seek(to: resume) }
+            if !playingNative {
+                Task {
+                    await webPlayer.setRate(current.kind == .episode ? rate : 1)
+                    if let resume { await webPlayer.seek(to: resume) }
+                }
             }
         }
         if snapshot.ended && started {

@@ -12,7 +12,7 @@ Status: implemented
 
 `SpotifyAPIClient` 复用上游持久化 GraphQL operation hash 与 spclient 路径，所有请求从 `SpotifySession` 读取 access token 和 client token。查询结果经过 `SpotifyJSONMapper` 进入稳定的 `MediaItem`、`ContentSection` 和 `SpotifyProfile`，SwiftUI 视图不接触 Spotify 原始 JSON。
 
-`PlaybackController` 持有本地队列和播放状态，通过 `WebPlayerBridge` 向 Spotify Web Player 发送播放、暂停、跳转、进度和上下首命令，并把状态同步到 `MPNowPlayingInfoCenter` 与 `MPRemoteCommandCenter`。MV 和受 DRM 保护的媒体继续在 WebKit 内播放。
+`PlaybackController` 持有本地队列和播放状态，并与 `MPNowPlayingInfoCenter` 和 `MPRemoteCommandCenter` 同步。0.3.0 起，歌曲、MV 和播客的媒体路径由 [原生 HLS 架构](2026-12-06-native-hls.md) 接管，WebKit 负责登录与续期。
 
 工程描述使用 `project.yml`，GitHub Actions 在 macOS runner 上安装 XcodeGen、生成 `.xcodeproj`、运行测试并构建。普通构建输出模拟器 `.app` 和未签名 `.ipa`；配置 Apple 证书与 provisioning profile 后，发布工作流输出签名 IPA。
 

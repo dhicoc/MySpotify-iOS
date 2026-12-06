@@ -7,6 +7,7 @@ struct SettingsView: View {
     @State private var isSigningOut = false
     @State private var isClearHistoryConfirmationPresented = false
     @State private var artworkCacheSize = 0
+    @State private var mediaCacheSize = 0
     @State private var proxy = UserDefaults.standard.string(forKey: NetworkSettings.key) ?? ""
     @State private var proxyMessage: String?
 
@@ -25,10 +26,24 @@ struct SettingsView: View {
             Section("播放") {
                 Toggle("自动续播", isOn: $preferences.autoplay)
                 Toggle("显示歌词翻译", isOn: $preferences.showTranslations)
-                LabeledContent("播放音质", value: "由 Spotify 网页播放器决定")
+                Toggle("优先使用高码率", isOn: $preferences.highQuality)
             }
 
             Section("缓存") {
+                Picker("加密媒体缓存上限", selection: $preferences.mediaCacheMB) {
+                    Text("关闭").tag(0)
+                    Text("256 MB").tag(256)
+                    Text("512 MB").tag(512)
+                    Text("1 GB").tag(1024)
+                    Text("2 GB").tag(2048)
+                }
+                LabeledContent("媒体占用", value: ByteCountFormatter.string(fromByteCount: Int64(mediaCacheSize), countStyle: .file))
+                Button("清理加密媒体缓存") {
+                    Task {
+                        await MediaSegmentCache.shared.clear()
+                        mediaCacheSize = await MediaSegmentCache.shared.size()
+                    }
+                }
                 Picker("封面缓存上限", selection: $preferences.cacheLimitMB) {
                     Text("256 MB").tag(256)
                     Text("512 MB").tag(512)
@@ -87,6 +102,7 @@ struct SettingsView: View {
         }
         .navigationTitle("设置")
         .onAppear { artworkCacheSize = ArtworkCache.shared.size }
+        .task { mediaCacheSize = await MediaSegmentCache.shared.size() }
         .confirmationDialog("清除全部本机播放记录？", isPresented: $isClearHistoryConfirmationPresented, titleVisibility: .visible) {
             Button("清除", role: .destructive) { model.history.clear() }
         }

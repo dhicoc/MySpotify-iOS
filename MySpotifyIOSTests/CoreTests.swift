@@ -71,5 +71,34 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(SpotifyItemKind(uri: "spotify:episode:1"), .episode)
         XCTAssertEqual(SpotifyItemKind(uri: "spotify:page:genre"), .category)
     }
+
+    @MainActor
+    func testSpotifyVideoIDsUseWebPlayerBase62Alphabet() {
+        let gid = "1e6028dab84d4a17a1b3fb28ad51df5d"
+        XCTAssertEqual(SpotifyAPIClient.videoGID("spotify:track:0VjIjW4GlUZAMYd2vXMi3b"), gid)
+        XCTAssertEqual(SpotifyAPIClient.videoGID(gid.uppercased()), gid)
+        XCTAssertNil(SpotifyAPIClient.videoGID(String(repeating: "Z", count: 22)))
+    }
+
+    @MainActor
+    func testMediaServerOnlyExposesRegisteredPaths() async throws {
+        let list = "#EXTM3U\n#EXT-X-MAP:URI=\"https://audio.example.com/init.mp4\"\n#EXTINF:2,\nhttps://audio.example.com/segment.mp4\n#EXT-X-ENDLIST\n"
+        let server = try HLSLoopback(.init(entry: "audio.m3u8", playlists: ["audio.m3u8": list],
+                                         base: URL(string: "https://audio.example.com/")!, contentID: nil, license: nil))
+        let url = try await server.start()
+        defer { server.stop() }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 5
+        let client = URLSession(configuration: configuration)
+        defer { client.invalidateAndCancel() }
+        let (data, response) = try await client.data(from: url)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        let body = String(decoding: data, as: UTF8.self)
+        XCTAssertTrue(body.contains("#EXT-X-MAP:URI=\"/"))
+        XCTAssertTrue(body.contains("segment-1"))
+        XCTAssertFalse(body.contains("audio.example.com"))
+        let (_, unknown) = try await client.data(from: url.deletingLastPathComponent().appending(path: "unknown"))
+        XCTAssertEqual((unknown as? HTTPURLResponse)?.statusCode, 404)
+    }
 }
 

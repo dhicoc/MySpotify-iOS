@@ -1,21 +1,22 @@
 # MySpotify iOS
 
-基于 [margbug01/MySpotify](https://github.com/margbug01/MySpotify) 的原生 iOS 复刻。项目采用 SwiftUI，保留上游的 Spotify Web Player 身份、Pathfinder GraphQL、spclient、歌词补全和 WebKit FairPlay 思路，并把桌面交互改造成 iPhone/iPad 的标签导航、锁屏媒体控制和后台音频。
+基于 [margbug01/MySpotify](https://github.com/margbug01/MySpotify) 的 iOS 移植。项目采用 SwiftUI、WebKit 登录会话、AVPlayer、系统 FairPlay 以及上游的目录和歌词接口。
 
-## 0.2.0 移植范围
+## 0.3.0 移植范围
 
 - Spotify 官方网页登录、匿名访客身份捕获、Keychain 会话保存和退出登录。
 - 首页推荐、每日推荐、排行榜、浏览分类、分类搜索及历史、资料库分页和前台刷新、最近播放和本机听歌统计。
 - 创建、重命名和删除自己的歌单，添加、移除和排序曲目，歌曲电台、歌曲制作人员及艺人分类作品页。
-- 网页媒体状态驱动本地队列，支持排序、移除、随机、循环、推荐续播、进度恢复和播客倍速。锁屏和耳机控制通过 `MPRemoteCommandCenter` 接入。
-- 歌词滚动、跳转、匹配翻译、播客逐字稿和歌词舞台。网页播放器支持字幕开关、按曲保存字幕偏移，并在网页提供切换选项时触发音频或视频切换。
+- AVPlayer 驱动本地队列，支持排序、移除、随机、循环、推荐续播、进度恢复和播客倍速。锁屏和耳机控制通过 `MPRemoteCommandCenter` 接入。
+- HLS 歌曲、MV 和播客使用原生媒体路径。系统 FairPlay 管理受保护内容；原生播放器提供高码率偏好、按授权降档、临时故障续播与加密分段缓存。
+- 歌词滚动、跳转、匹配翻译、播客逐字稿和歌词舞台。全屏播放器支持字幕开关、按曲保存字幕偏移、音频与视频模式切换。
 - Spotify Web API 的设备列表、转移和遥控，以及系统 AirPlay 输出。设备访问受 Spotify 账号和授权范围限制。
 - ShazamKit 麦克风识曲和 Spotify 版本搜索。签名前需在 Apple Developer 的 App ID 开启 ShazamKit 服务并更新描述文件。
 - 深浅色主题、HTTP/HTTPS/SOCKS5 代理、封面缓存限额和清理。
 
 ## 与桌面上游的差异
 
-iOS 通过常驻 `WKWebView` 播放。独立的 FairPlay 音视频管线、音质强制切换、加密媒体分段缓存、许可证过期续播、Connect 原生接收端和 Google Cast 尚未移植。桌面托盘、桌面浮动歌词、全局热键、系统输出录音识曲、均衡器、交叉淡入淡出和多语言界面仍有缺口。AirPlay 是 iOS 音频输出入口，Google Cast 仍是独立缺项。
+Connect 原生接收端和 Google Cast 尚未接入。桌面托盘、桌面浮动歌词、全局热键、系统输出录音识曲、均衡器、交叉淡入淡出和多语言界面也有缺项。
 
 GitHub Actions 构建验证覆盖编译和模型单测，登录、真实曲目播放、后台音频、设备接力与识曲需要签名真机验收。
 

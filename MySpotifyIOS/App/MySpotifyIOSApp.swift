@@ -11,7 +11,11 @@ struct MySpotifyIOSApp: App {
         let bridge = WebPlayerBridge(session: session)
         let playback = PlaybackController(webPlayer: bridge)
         _webPlayer = StateObject(wrappedValue: bridge)
-        _model = State(initialValue: AppModel(session: session, playback: playback))
+        let model = AppModel(session: session, playback: playback)
+        model.api.renewMediaSession = { [weak bridge] token in
+            await bridge?.renewIdentity(replacing: token) ?? false
+        }
+        _model = State(initialValue: model)
     }
 
     var body: some Scene {

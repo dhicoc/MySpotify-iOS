@@ -1,3 +1,4 @@
+import AVKit
 import SwiftUI
 import WebKit
 
@@ -60,7 +61,7 @@ struct WebPlayerFullscreenView: View {
 
     var body: some View {
         NavigationStack {
-            WebPlayerContainer(webView: webPlayer.webView)
+            playbackSurface
                 .ignoresSafeArea(edges: .bottom)
                 .overlay(alignment: .bottom) {
                     if showsSubtitles, let subtitle, !subtitle.text.isEmpty {
@@ -79,7 +80,7 @@ struct WebPlayerFullscreenView: View {
                         .allowsHitTesting(false)
                     }
                 }
-                .navigationTitle("Spotify 网页播放器")
+                .navigationTitle(model.playback.playingVideo ? "视频播放" : "播放器")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
@@ -87,8 +88,16 @@ struct WebPlayerFullscreenView: View {
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
-                            Button("切换到视频") { switchMedia(true) }
-                            Button("切换到音频") { switchMedia(false) }
+                            if model.playback.playingNative {
+                                if model.playback.playingVideo {
+                                    Button("切换到音频") { model.playback.switchVideo(false) }
+                                } else if model.playback.videoAvailable {
+                                    Button("切换到视频") { model.playback.switchVideo(true) }
+                                }
+                            } else {
+                                Button("切换到视频") { switchMedia(true) }
+                                Button("切换到音频") { switchMedia(false) }
+                            }
                             Toggle("显示字幕", isOn: $showsSubtitles)
                             if showsSubtitles, model.playback.current != nil {
                                 Button("字幕提前 0.5 秒") { setOffset(offset + 0.5) }
@@ -110,6 +119,18 @@ struct WebPlayerFullscreenView: View {
         )) {
             Button("确定") { message = nil }
         } message: { Text(message ?? "") }
+    }
+
+    @ViewBuilder
+    private var playbackSurface: some View {
+        if model.playback.isPreparing {
+            ProgressView("正在准备媒体…").frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if model.playback.playingNative {
+            VideoPlayer(player: model.playback.nativePlayer)
+                .background(.black)
+        } else {
+            WebPlayerContainer(webView: webPlayer.webView)
+        }
     }
 
     private func switchMedia(_ video: Bool) {

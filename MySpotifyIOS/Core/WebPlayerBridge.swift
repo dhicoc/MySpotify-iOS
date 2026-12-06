@@ -59,6 +59,7 @@ final class WebPlayerBridge: NSObject, ObservableObject {
 
     func stopForSignOut() {
         startTask?.cancel()
+        renewal?.cancel()
         pendingNavigation = nil
         pendingPlaybackURI = nil
         webView.stopLoading()
@@ -104,6 +105,37 @@ final class WebPlayerBridge: NSObject, ObservableObject {
           return false;
         })()
         """)
+    }
+
+    func pausePlayback() async {
+        startTask?.cancel()
+        pendingPlaybackURI = nil
+        pendingNavigation = nil
+        _ = await evaluate("window.__myspotifyMedia?.()?.pause()")
+    }
+
+    private var renewal: Task<Bool, Never>?
+
+    func renewIdentity(replacing token: String) async -> Bool {
+        if session.isSignedIn, session.accessToken != token { return true }
+        if let renewal { return await renewal.value }
+        let task = Task {
+            await refreshIdentity()
+            if session.isSignedIn, session.accessToken != token { return true }
+            if session.isLoginPresented { return false }
+            loadWebPlayer()
+            for _ in 0..<18 {
+                try? await Task.sleep(for: .milliseconds(400))
+                if Task.isCancelled { return false }
+                if session.isSignedIn, session.accessToken != token { return true }
+                if session.isLoginPresented { return false }
+            }
+            return false
+        }
+        renewal = task
+        let updated = await task.value
+        renewal = nil
+        return updated
     }
 
     func next() async {

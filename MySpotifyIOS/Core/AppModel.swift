@@ -25,6 +25,9 @@ final class AppModel {
         self.lyrics = LyricsService(api: api)
         self.preferences = preferences
         self.history = history
+        playback.api = api
+        playback.prefersHighQuality = { [weak preferences] in preferences?.highQuality == true }
+        playback.mediaFailure = { [weak self] in self?.globalError = $0 }
         playback.onTrackStarted = { [weak history] item in
             history?.record(item)
         }
@@ -115,6 +118,16 @@ final class AppPreferences {
     var showTranslations: Bool {
         didSet { defaults.set(showTranslations, forKey: "showTranslations") }
     }
+    var highQuality: Bool {
+        didSet { defaults.set(highQuality, forKey: "highQuality") }
+    }
+    var mediaCacheMB: Int {
+        didSet {
+            defaults.set(mediaCacheMB, forKey: "mediaCacheMB")
+            let limit = mediaCacheMB
+            Task { await MediaSegmentCache.shared.configure(megabytes: limit) }
+        }
+    }
     var autoplay: Bool {
         didSet { defaults.set(autoplay, forKey: "autoplay") }
     }
@@ -132,6 +145,8 @@ final class AppPreferences {
         self.defaults = defaults
         colorScheme = ColorSchemeChoice(rawValue: defaults.string(forKey: "colorScheme") ?? "system") ?? .system
         showTranslations = defaults.object(forKey: "showTranslations") as? Bool ?? true
+        highQuality = defaults.bool(forKey: "highQuality")
+        mediaCacheMB = defaults.object(forKey: "mediaCacheMB") as? Int ?? 512
         autoplay = defaults.object(forKey: "autoplay") as? Bool ?? true
         cacheLimitMB = defaults.object(forKey: "cacheLimitMB") as? Int ?? 512
     }
