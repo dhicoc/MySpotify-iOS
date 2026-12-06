@@ -29,6 +29,18 @@ struct SettingsView: View {
                 Toggle("优先使用高码率", isOn: $preferences.highQuality)
             }
 
+            Section("Spotify Connect") {
+                Toggle("接收其他设备的播放", isOn: $preferences.connectReceiverEnabled)
+                if preferences.connectReceiverEnabled {
+                    if model.connectReceiver.ready {
+                        LabeledContent("接收设备", value: model.connectReceiver.deviceName)
+                    } else {
+                        Text(model.connectReceiver.errorMessage ?? (model.session.isSignedIn ? "正在连接 Spotify…" : "登录后启用。"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+
             Section("缓存") {
                 Picker("加密媒体缓存上限", selection: $preferences.mediaCacheMB) {
                     Text("关闭").tag(0)
@@ -125,6 +137,7 @@ struct SettingsView: View {
                 Button(isSigningOut ? "正在退出…" : "退出登录", role: .destructive) {
                     Task {
                         isSigningOut = true
+                        await model.connectReceiver.stopForSignOut()
                         model.playback.resetForSignOut()
                         webPlayer.stopForSignOut()
                         await model.session.signOut(webView: webPlayer.webView)

@@ -21,6 +21,8 @@ Status: implemented
 
 队列按 AVPlayer 状态推进，音质策略按当前账号的授权结果选择。在当前进度重试临时网络故障，并在身份被明确拒绝时尝试从 WebKit 刷新一次。应用可配置加密分段缓存，证书与内容密钥由系统授权路径处理。iPhone 的 FairPlay 授权及 Spotify 真实清单仍需签名真机验收。
 
+Connect 接收端由设置显式启用。它通过 Dealer 会话处理接力、暂停、切换和音量，以当前播放状态生成序列号报告。退出账号前请求注销设备。服务端冲突处理和原版的跨设备队列写入仍需移植。
+
 ## Verification
 
 XCTest 验证上游 Base62 样例和本机环回清单的 200/404 行为。服务对实际 CDN 的 Range 转发与 iPhone FairPlay 归入真机验收。

@@ -79,6 +79,29 @@ final class SpotifyAPIClient {
         return data
     }
 
+    func connectRequest(_ path: String, method: String, body: [String: Any]) async throws -> Data {
+        guard session.isSignedIn else { throw APIError.signedOut }
+        let token = session.accessToken
+        var request = URLRequest(url: spclientURL.appending(path: path), timeoutInterval: 12)
+        request.httpMethod = method
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue(session.clientToken, forHTTPHeaderField: "client-token")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("https://open.spotify.com", forHTTPHeaderField: "Origin")
+        request.setValue("https://open.spotify.com/", forHTTPHeaderField: "Referer")
+        request.setValue("WebPlayer", forHTTPHeaderField: "app-platform")
+        let (data, response) = try await urlSession.data(for: request)
+        guard let response = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        if response.statusCode == 401 { _ = await renewMediaSession?(token) }
+        guard (200..<300).contains(response.statusCode) else {
+            let message = String(data: data.prefix(300), encoding: .utf8) ?? "Connect"
+            throw APIError.status(response.statusCode, message)
+        }
+        return data
+    }
+
     func home(facet: String = "") async throws -> [ContentSection] {
         let data = try await query("home", variables: [
             "timeZone": TimeZone.current.identifier,

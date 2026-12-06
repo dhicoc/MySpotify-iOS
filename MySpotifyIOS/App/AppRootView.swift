@@ -78,6 +78,9 @@ struct AppRootView: View {
         .task(id: model.session.isSignedIn) {
             await model.loadProfile()
         }
+        .task(id: model.preferences.connectReceiverEnabled && model.session.isSignedIn ? model.session.accessToken : "") {
+            model.connectReceiver.update(enabled: model.preferences.connectReceiverEnabled)
+        }
     }
 
     private var loginBinding: Binding<Bool> {

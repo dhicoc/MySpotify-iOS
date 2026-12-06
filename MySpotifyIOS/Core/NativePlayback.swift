@@ -106,7 +106,7 @@ final class NativePlayback {
         observers.forEach { NotificationCenter.default.removeObserver($0) }
         observers.removeAll()
         player.pause()
-        if let asset = player.currentItem?.asset { keySession?.removeContentKeyRecipient(asset) }
+        if let asset = player.currentItem?.asset as? AVURLAsset { keySession?.removeContentKeyRecipient(asset) }
         player.replaceCurrentItem(with: nil)
         keyDelegate?.cancel()
         keySession?.expire()
@@ -121,6 +121,11 @@ final class NativePlayback {
 
     func toggle() {
         if player.timeControlStatus == .paused { player.playImmediately(atRate: rate) }
+        else { player.pause() }
+    }
+
+    func setPlaying(_ enabled: Bool) {
+        if enabled { player.playImmediately(atRate: rate) }
         else { player.pause() }
     }
 

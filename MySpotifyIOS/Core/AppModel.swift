@@ -10,6 +10,7 @@ final class AppModel {
     let playback: PlaybackController
     let preferences: AppPreferences
     let history: ListeningHistory
+    let connectReceiver: ConnectReceiver
 
     var selectedTab: AppTab = .home
     var profile: SpotifyProfile?
@@ -25,6 +26,7 @@ final class AppModel {
         self.lyrics = LyricsService(api: api)
         self.preferences = preferences
         self.history = history
+        self.connectReceiver = ConnectReceiver(api: api, session: session, playback: playback)
         playback.api = api
         playback.prefersHighQuality = { [weak preferences] in preferences?.highQuality == true }
         playback.mediaFailure = { [weak self] in self?.globalError = $0 }
@@ -121,6 +123,9 @@ final class AppPreferences {
     var highQuality: Bool {
         didSet { defaults.set(highQuality, forKey: "highQuality") }
     }
+    var connectReceiverEnabled: Bool {
+        didSet { defaults.set(connectReceiverEnabled, forKey: "connectReceiverEnabled") }
+    }
     var mediaCacheMB: Int {
         didSet {
             defaults.set(mediaCacheMB, forKey: "mediaCacheMB")
@@ -146,6 +151,7 @@ final class AppPreferences {
         colorScheme = ColorSchemeChoice(rawValue: defaults.string(forKey: "colorScheme") ?? "system") ?? .system
         showTranslations = defaults.object(forKey: "showTranslations") as? Bool ?? true
         highQuality = defaults.bool(forKey: "highQuality")
+        connectReceiverEnabled = defaults.bool(forKey: "connectReceiverEnabled")
         mediaCacheMB = defaults.object(forKey: "mediaCacheMB") as? Int ?? 512
         autoplay = defaults.object(forKey: "autoplay") as? Bool ?? true
         cacheLimitMB = defaults.object(forKey: "cacheLimitMB") as? Int ?? 512

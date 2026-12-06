@@ -156,6 +156,43 @@ final class PlaybackController {
         beginPlayback(current, position: position, video: enabled, playing: isPlaying, trackHistory: false)
     }
 
+    func applyConnectQueue(_ tracks: [MediaItem], position remotePosition: TimeInterval?, paused: Bool, options: JSONValue?) {
+        guard let first = tracks.first else { return }
+        let sameTrack = current?.uri == first.uri
+        queue = tracks
+        queueIndex = 0
+        seenQueueIndices = [0]
+        historyIndices = []
+        if let shuffle = options?["shuffling_context"]?.boolValue { self.shuffle = shuffle }
+        if let all = options?["repeating_context"]?.boolValue, let single = options?["repeating_track"]?.boolValue {
+            repeatMode = single ? .track : all ? .context : .off
+        }
+        if sameTrack, playingNative, !isPreparing {
+            if let remotePosition { seek(to: remotePosition) }
+            desiredPlaying = !paused
+            native.setPlaying(!paused)
+        } else {
+            let at = remotePosition ?? (sameTrack ? position : 0)
+            current = first
+            duration = TimeInterval(first.durationMilliseconds ?? 0) / 1_000
+            if !sameTrack { loadArtwork(for: first) }
+            beginPlayback(first, position: at, video: false, playing: !paused, trackHistory: !sameTrack || !started)
+        }
+        persistQueue()
+    }
+
+    func loseConnectPlayback() {
+        opening?.cancel()
+        attemptID = UUID()
+        native.stop()
+        isPreparing = false
+        playingNative = false
+        isPlaying = false
+        awaitingResume = current != nil
+        persistQueue()
+        updateNowPlayingInfo()
+    }
+
     private func beginPlayback(_ item: MediaItem, position: TimeInterval, video: Bool, playing: Bool, trackHistory: Bool) {
         requestedVideo = video
         requestedQuality = prefersHighQuality?() == true
