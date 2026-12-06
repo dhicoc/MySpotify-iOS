@@ -1,0 +1,12 @@
+.DS_Store
+build/
+DerivedData/
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+MySpotifyIOS.xcodeproj/
+*.mobileprovision
+*.p12
+/upstream/
+/upstream-main/
+/work/
+/outputs/

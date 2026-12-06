@@ -1,0 +1,103 @@
+name: Build iOS
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Select Xcode and install XcodeGen
+        run: |
+          brew install xcodegen
+          xcodebuild -version
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project.yml
+
+      - name: Choose simulator
+        run: |
+          DEVICE_ID=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("SimRuntime.iOS-")) | .value[] | select(.name | startswith("iPhone"))][0].udid // ""')
+          if [ -z "$DEVICE_ID" ]; then
+            echo "No available iOS simulator" >&2
+            exit 1
+          fi
+          echo "DEVICE_ID=$DEVICE_ID" >> "$GITHUB_ENV"
+
+      - name: Run tests
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project MySpotifyIOS.xcodeproj \
+            -scheme MySpotifyIOS \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$DEVICE_ID" \
+            -derivedDataPath build/test \
+            CODE_SIGNING_ALLOWED=NO \
+            | tee build-test.log
+
+      - name: Build simulator app
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project MySpotifyIOS.xcodeproj \
+            -scheme MySpotifyIOS \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=$DEVICE_ID" \
+            -derivedDataPath build/simulator \
+            CODE_SIGNING_ALLOWED=NO \
+            | tee build-simulator.log
+          ditto -c -k --keepParent \
+            build/simulator/Build/Products/Release-iphonesimulator/MySpotify.app \
+            build/MySpotify-iOS-Simulator.zip
+
+      - name: Build unsigned device IPA
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project MySpotifyIOS.xcodeproj \
+            -scheme MySpotifyIOS \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build/device \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            | tee build-device.log
+          mkdir -p build/Payload
+          cp -R build/device/Build/Products/Release-iphoneos/MySpotify.app build/Payload/
+          ditto -c -k --sequesterRsrc --keepParent build/Payload build/MySpotify-iOS-unsigned.ipa
+
+      - name: Checksums
+        run: |
+          shasum -a 256 build/MySpotify-iOS-Simulator.zip build/MySpotify-iOS-unsigned.ipa > build/SHA256SUMS.txt
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MySpotify-iOS-${{ github.sha }}
+          path: |
+            build/MySpotify-iOS-Simulator.zip
+            build/MySpotify-iOS-unsigned.ipa
+            build/SHA256SUMS.txt
+            build-*.log
+          if-no-files-found: error
+          retention-days: 14
+
