@@ -12,12 +12,12 @@ final class SpotifyAPIClient {
 
         var errorDescription: String? {
             switch self {
-            case .signedOut: "请先登录 Spotify"
-            case .missingOperation(let operation): "缺少 Spotify 查询：\(operation)"
-            case .invalidResponse: "Spotify 返回了无法识别的数据"
-            case .status(let code, let message): "Spotify 请求失败（\(code)）：\(message)"
+            case .signedOut: AppLanguage.text("请先登录 Spotify")
+            case .missingOperation(let operation): AppLanguage.format("缺少 Spotify 查询：%@", operation)
+            case .invalidResponse: AppLanguage.text("Spotify 返回了无法识别的数据")
+            case .status(let code, let message): AppLanguage.format("Spotify 请求失败（%lld）：%@", Int64(code), message)
             case .graphql(let message): message
-            case .rateLimited: "Spotify 播放请求过多，已暂时限流。"
+            case .rateLimited: AppLanguage.text("Spotify 播放请求过多，已暂时限流。")
             }
         }
     }
@@ -111,7 +111,7 @@ final class SpotifyAPIClient {
             "sectionItemsLimit": 20,
             "homeEndUserIntegration": "INTEGRATION_WEB_PLAYER"
         ])
-        return SpotifyJSONMapper.sections(from: data, fallbackTitle: "为你推荐")
+        return SpotifyJSONMapper.sections(from: data, fallbackTitle: AppLanguage.text("为你推荐"))
     }
 
     func browse() async throws -> [ContentSection] {
@@ -120,7 +120,7 @@ final class SpotifyAPIClient {
             "sectionPagination": ["offset": 0, "limit": 99],
             "browseEndUserIntegration": "INTEGRATION_WEB_PLAYER"
         ])
-        return SpotifyJSONMapper.sections(from: data, fallbackTitle: "浏览全部")
+        return SpotifyJSONMapper.sections(from: data, fallbackTitle: AppLanguage.text("浏览全部"))
     }
 
     func category(uri: String, limit: Int = 50) async throws -> [ContentSection] {
@@ -130,7 +130,7 @@ final class SpotifyAPIClient {
             "sectionPagination": ["offset": 0, "limit": limit],
             "browseEndUserIntegration": "INTEGRATION_WEB_PLAYER"
         ])
-        return SpotifyJSONMapper.sections(from: data, fallbackTitle: "分类")
+        return SpotifyJSONMapper.sections(from: data, fallbackTitle: AppLanguage.text("分类"))
     }
 
     func homeSection(uri: String) async throws -> [MediaItem] {
@@ -195,7 +195,7 @@ final class SpotifyAPIClient {
                 let root = data["searchV2"]?[key]
                 let items = SpotifyJSONMapper.mediaItems(from: root ?? data).filter { $0.kind == kind }
                 if !items.isEmpty {
-                    sections.append(ContentSection(id: operation, title: title, items: items, totalCount: items.count))
+                    sections.append(ContentSection(id: operation, title: AppLanguage.text(title), items: items, totalCount: items.count))
                 }
             } catch {
                 failed.append(error)
@@ -225,10 +225,10 @@ final class SpotifyAPIClient {
         all = SpotifyJSONMapper.unique(all)
         let playlists = all.filter { [.playlist, .album, .show].contains($0.kind) }
         let artists = all.filter { $0.kind == .artist }
-        let liked = MediaItem(uri: "spotify:collection:tracks", name: "已点赞的歌曲", kind: .playlist)
+        let liked = MediaItem(uri: "spotify:collection:tracks", name: AppLanguage.text("已点赞的歌曲"), kind: .playlist)
         return [
-            ContentSection(id: "library-lists", title: "歌单、专辑和播客", items: [liked] + playlists.filter { $0.uri != liked.uri }, totalCount: playlists.count),
-            ContentSection(id: "library-artists", title: "关注的艺人", items: artists, totalCount: artists.count)
+            ContentSection(id: "library-lists", title: AppLanguage.text("歌单、专辑和播客"), items: [liked] + playlists.filter { $0.uri != liked.uri }, totalCount: playlists.count + 1),
+            ContentSection(id: "library-artists", title: AppLanguage.text("关注的艺人"), items: artists, totalCount: artists.count)
         ].filter { !$0.items.isEmpty }
     }
 
@@ -293,12 +293,12 @@ final class SpotifyAPIClient {
             return groups.compactMap { id, title, value, kind in
                 guard let value else { return nil }
                 let items = SpotifyJSONMapper.mediaItems(from: value).filter { $0.kind == kind }
-                return items.isEmpty ? nil : ContentSection(id: id, title: title, items: items, totalCount: items.count)
+                return items.isEmpty ? nil : ContentSection(id: id, title: AppLanguage.text(title), items: items, totalCount: items.count)
             }
         }
         if item.kind == .track {
             let results = (try? await recommendations(for: item.uri)) ?? []
-            return results.isEmpty ? [] : [ContentSection(id: "similar", title: "相似歌曲", items: results, totalCount: results.count)]
+            return results.isEmpty ? [] : [ContentSection(id: "similar", title: AppLanguage.text("相似歌曲"), items: results, totalCount: results.count)]
         }
         return SpotifyJSONMapper.sections(from: data, fallbackTitle: item.name)
     }
@@ -363,7 +363,7 @@ final class SpotifyAPIClient {
                 guard let name = row["name"]?.stringValue else { continue }
                 let credit = TrackCredit(
                     name: name, role: row["role"]?.stringValue ?? "",
-                    group: row["roleGroup"]?["name"]?.stringValue ?? "制作人员",
+                    group: row["roleGroup"]?["name"]?.stringValue ?? AppLanguage.text("制作人员"),
                     artistURI: row["uri"]?.stringValue
                 )
                 if seen.insert(credit.id).inserted { credits.append(credit) }
@@ -397,7 +397,7 @@ final class SpotifyAPIClient {
         )
         let json = try JSONDecoder().decode(JSONValue.self, from: data)
         let items = SpotifyJSONMapper.mediaItems(from: json)
-        return [ContentSection(id: "profile-\(username)", title: "公开内容", items: items, totalCount: items.count)]
+        return [ContentSection(id: "profile-\(username)", title: AppLanguage.text("公开内容"), items: items, totalCount: items.count)]
     }
 
     func recentlyPlayed(username: String) async throws -> [ContentSection] {
@@ -417,7 +417,7 @@ final class SpotifyAPIClient {
         guard !uris.isEmpty else { return [] }
         let decorated = try await query("fetchEntitiesForRecentlyPlayed", variables: ["uris": uris])
         let items = SpotifyJSONMapper.mediaItems(from: decorated)
-        return [ContentSection(id: "recently-played", title: "Spotify 最近播放", items: items, totalCount: items.count)]
+        return [ContentSection(id: "recently-played", title: AppLanguage.text("Spotify 最近播放"), items: items, totalCount: items.count)]
     }
 
     func save(uri: String, saving: Bool) async throws {
@@ -528,6 +528,58 @@ final class SpotifyAPIClient {
             json: ["device_ids": [deviceID], "play": true],
             acceptedStatusCodes: [200, 202, 204]
         )
+    }
+
+    func castDeviceToken(clientID: String, deviceID: String) async throws -> String {
+        for attempt in 0...1 {
+            let previous = session.accessToken
+            do {
+                let data = try await connectRequest("device-auth/v1/refresh", method: "POST",
+                                                    body: ["clientId": clientID, "deviceId": deviceID])
+                struct Reply: Decodable { let accessToken: String }
+                let reply = try JSONDecoder().decode(Reply.self, from: data)
+                guard !reply.accessToken.isEmpty else { throw CastWakeError.denied }
+                return reply.accessToken
+            } catch APIError.status(401, _) where attempt == 0 && session.accessToken != previous {
+                continue
+            }
+        }
+        throw CastWakeError.denied
+    }
+
+    func startCastPlayback(on deviceID: String, local: CastWake.LocalPlayback) async throws {
+        _ = try await request(
+            url: webAPIURL.appending(path: "me/player/play")
+                .addingQueryItems([URLQueryItem(name: "device_id", value: deviceID)]),
+            method: "PUT", json: ["uris": local.uris, "position_ms": local.position],
+            acceptedStatusCodes: [200, 202, 204]
+        )
+    }
+
+    func transferToAuthorizedCast(_ deviceID: String, local: CastWake.LocalPlayback?) async throws -> Bool {
+        guard (1...128).contains(deviceID.utf8.count),
+              deviceID.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0)
+                  || (97...122).contains($0) || $0 == 45 || $0 == 95 }) else { throw CastWakeError.denied }
+        let source = (UserDefaults.standard.string(forKey: "connectReceiverID") ?? "") + "-observer"
+        guard source != "-observer" else { return false }
+        do {
+            if let local {
+                let context: [String: Any] = ["uri": "", "url": "", "metadata": [:],
+                                              "pages": [["tracks": local.uris.map { ["uri": $0] }]]]
+                let command: [String: Any] = [
+                    "endpoint": "play", "context": context, "play_origin": [:],
+                    "options": ["license": "on-demand", "skip_to": ["track_index": 0], "seek_to": local.position]
+                ]
+                _ = try await connectRequest("connect-state/v1/player/command/from/\(source)/to/\(deviceID)",
+                                             method: "POST", body: ["command": command])
+            } else {
+                _ = try await connectRequest("connect-state/v1/connect/transfer/from/\(source)/to/\(deviceID)",
+                                             method: "POST", body: ["transfer_options": ["restore_paused": "restore"]])
+            }
+            return true
+        } catch APIError.status(let status, _) where [403, 404, 409].contains(status) {
+            return false
+        }
     }
 
     enum RemoteCommand {

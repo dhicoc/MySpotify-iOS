@@ -365,6 +365,10 @@ struct DevicesView: View {
     @State private var remote: RemotePlayback?
     @State private var busy = false
     @State private var cast = CastDiscovery()
+    @State private var castWake = CastWake()
+    @State private var castTask: Task<Void, Never>?
+    @State private var castPhase: CastWake.Phase?
+    @State private var castError: String?
     @State private var showsCast = false
 
     var body: some View {
@@ -417,6 +421,7 @@ struct DevicesView: View {
                         Button("查找局域网设备") {
                             showsCast = true
                             cast.start()
+                            castWake.startDiscovery()
                         }
                     } else if let errorMessage = cast.errorMessage {
                         Text(errorMessage).foregroundStyle(.secondary)
@@ -430,19 +435,35 @@ struct DevicesView: View {
                                 }
                                 .disabled(busy || target.isActive)
                             } else {
-                                LabeledContent {
-                                    Text("尚未在 Spotify Connect 上线")
+                                Button {
+                                    wake(speaker)
                                 } label: {
-                                    Text(speaker.name)
+                                    LabeledContent {
+                                        Text("唤醒并连接")
+                                    } label: {
+                                        Label(speaker.name, systemImage: "hifispeaker")
+                                    }
                                 }
+                                .disabled(busy)
                             }
                         }
                         Button("刷新 Spotify 设备") { Task { await load() } }.disabled(busy)
                     }
+                    if let castPhase {
+                        ProgressView(LocalizedStringKey(castPhase.rawValue))
+                    }
+                    if let castError {
+                        Text(castError).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
             .navigationTitle("连接设备")
-            .onDisappear { cast.stop(); showsCast = false }
+            .onDisappear {
+                castTask?.cancel()
+                castWake.stopDiscovery()
+                cast.stop()
+                showsCast = false
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
             .refreshable { await load() }
@@ -458,13 +479,45 @@ struct DevicesView: View {
         }
     }
 
+    private func wake(_ speaker: CastDiscovery.Speaker) {
+        guard !busy else { return }
+        guard model.session.isSignedIn else {
+            castError = AppLanguage.text("请先登录 Spotify")
+            return
+        }
+        busy = true
+        castError = nil
+        castTask = Task {
+            defer { busy = false; castPhase = nil; castTask = nil }
+            do {
+                _ = try await castWake.wake(speaker, api: model.api, local: localPlayback) { castPhase = $0 }
+                model.playback.loseConnectPlayback()
+                await load()
+            } catch {
+                if !Task.isCancelled {
+                    castError = AppLanguage.format("无法连接 %@：%@", speaker.name, error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private var localPlayback: CastWake.LocalPlayback? {
+        let player = model.playback
+        guard player.isPlaying, player.playingNative, !model.connectReceiver.managesQueue,
+              let current = player.current else { return nil }
+        let following = player.queue.dropFirst(player.queueIndex + 1).prefix(49).map(\.uri)
+        return .init(uris: [current.uri] + following, position: Int(player.position * 1_000))
+    }
+
     private func transfer(to id: String) {
         guard !busy else { return }
         busy = true
         Task {
             defer { busy = false }
             do {
-                try await model.api.transferPlayback(to: id)
+                if let localPlayback { try await model.api.startCastPlayback(on: id, local: localPlayback) }
+                else { try await model.api.transferPlayback(to: id) }
+                model.playback.loseConnectPlayback()
                 await load()
             } catch { errorMessage = error.localizedDescription }
         }
@@ -472,7 +525,7 @@ struct DevicesView: View {
 
     @ViewBuilder
     private func remoteControls(_ status: RemotePlayback, id: String) -> some View {
-        Section("遥控 \(status.device.name)") {
+        Section(AppLanguage.format("遥控 %@", status.device.name)) {
             if let item = status.item {
                 LabeledContent(item.name, value: item.artists?.map(\.name).joined(separator: "、") ?? "")
             }
@@ -483,14 +536,14 @@ struct DevicesView: View {
                 Button { send(status.is_playing ? .pause : .play, to: id) } label: {
                     Image(systemName: status.is_playing ? "pause.fill" : "play.fill")
                 }
-                .accessibilityLabel(status.is_playing ? "暂停" : "播放")
+                .accessibilityLabel(LocalizedStringKey(status.is_playing ? "暂停" : "播放"))
                 Spacer()
                 Button { send(.next, to: id) } label: { Image(systemName: "forward.end.fill") }
                     .accessibilityLabel("下一首")
             }
             .buttonStyle(.borderless)
             Menu("播放选项") {
-                Button(status.shuffle_state ? "关闭随机" : "打开随机") {
+                Button(LocalizedStringKey(status.shuffle_state ? "关闭随机" : "打开随机")) {
                     send(.shuffle(!status.shuffle_state), to: id)
                 }
                 Button("关闭循环") { send(.repeatMode("off"), to: id) }

@@ -235,7 +235,7 @@ final class ConnectReceiver {
               let player = cluster?["player_state"],
               let revision = player["queue_revision"]?.stringValue,
               let next = player["next_tracks"]?.arrayValue else {
-            if !queueEditPending { onQueueError?("Spotify 队列尚未同步。") }
+            if !queueEditPending { onQueueError?(AppLanguage.text("Spotify 队列尚未同步。")) }
             return true
         }
         let endpoint: String
@@ -246,7 +246,7 @@ final class ConnectReceiver {
             body = ["track": ["uri": item.uri, "provider": "queue", "metadata": ["is_queued": "true"]]]
         default:
             let serial = Self.reviseQueue(next, matching: Array(playback.queue.dropFirst()), action: action)
-            guard let serial else { onQueueError?("队列发生变化，等待 Spotify 刷新后再编辑。"); return true }
+            guard let serial else { onQueueError?(AppLanguage.text("队列发生变化，等待 Spotify 刷新后再编辑。")); return true }
             endpoint = "set_queue"
             body = ["next_tracks": serial.map(\.foundationValue),
                     "prev_tracks": player["prev_tracks"]?.arrayValue?.map(\.foundationValue) ?? [],

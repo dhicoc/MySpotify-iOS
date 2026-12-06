@@ -9,6 +9,9 @@ final class CastDiscovery {
         let id: String
         let name: String
     }
+    static func normalizedID(_ id: String) -> String {
+        id.lowercased().replacingOccurrences(of: "-", with: "")
+    }
     private(set) var speakers: [Speaker] = []
     private(set) var errorMessage: String?
     private var browser: NWBrowser?
@@ -56,7 +59,7 @@ final class CastDiscovery {
 
     static func target(for speaker: Speaker, devices: [SpotifyDevice]) -> SpotifyDevice? {
         let eligible = devices.filter { !$0.isRestricted && $0.id != nil }
-        if let exact = eligible.first(where: { $0.id?.caseInsensitiveCompare(speaker.id) == .orderedSame }) {
+        if let exact = eligible.first(where: { $0.id.map(normalizedID) == normalizedID(speaker.id) }) {
             return exact
         }
         let named = eligible.filter {

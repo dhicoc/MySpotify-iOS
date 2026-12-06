@@ -252,7 +252,7 @@ final class PlaybackController {
         updateNowPlayingInfo()
         guard let api else {
             isPreparing = false
-            mediaFailure?("播放器服务尚未就绪。")
+            mediaFailure?(AppLanguage.text("播放器服务尚未就绪。"))
             return
         }
         opening = Task {

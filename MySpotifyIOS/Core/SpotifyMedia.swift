@@ -184,10 +184,10 @@ enum MediaFailure: LocalizedError {
     case unavailable, noVideo, invalidManifest, invalidCertificate
     var errorDescription: String? {
         switch self {
-        case .unavailable: "Spotify 没有为此曲目返回系统支持的媒体。"
-        case .noVideo: "此曲目没有可播放的视频版本。"
-        case .invalidManifest: "Spotify 媒体清单无法解析。"
-        case .invalidCertificate: "FairPlay 服务没有返回有效的授权数据。"
+        case .unavailable: AppLanguage.text("Spotify 没有为此曲目返回系统支持的媒体。")
+        case .noVideo: AppLanguage.text("此曲目没有可播放的视频版本。")
+        case .invalidManifest: AppLanguage.text("Spotify 媒体清单无法解析。")
+        case .invalidCertificate: AppLanguage.text("FairPlay 服务没有返回有效的授权数据。")
         }
     }
 }

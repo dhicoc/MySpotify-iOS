@@ -50,12 +50,12 @@ struct HomeView: View {
     }
 
     private var greeting: String {
-        if let name = model.profile?.displayName, !name.isEmpty { return "你好，\(name)" }
+        if let name = model.profile?.displayName, !name.isEmpty { return AppLanguage.format("你好，%@", name) }
         let hour = Calendar.current.component(.hour, from: Date())
-        if hour < 6 { return "夜深了" }
-        if hour < 12 { return "早上好" }
-        if hour < 18 { return "下午好" }
-        return "晚上好"
+        if hour < 6 { return AppLanguage.text("夜深了") }
+        if hour < 12 { return AppLanguage.text("早上好") }
+        if hour < 18 { return AppLanguage.text("下午好") }
+        return AppLanguage.text("晚上好")
     }
 
     private var filterChips: some View {
@@ -93,7 +93,7 @@ struct HomeView: View {
     private func load() async {
         guard model.session.hasIdentity else {
             isLoading = false
-            errorMessage = "Spotify Web Player 正在取得访客身份"
+            errorMessage = AppLanguage.text("Spotify Web Player 正在取得访客身份")
             return
         }
         isLoading = true

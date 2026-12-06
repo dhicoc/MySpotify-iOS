@@ -42,6 +42,7 @@
     <key>NSBonjourServices</key>
     <array>
         <string>_googlecast._tcp</string>
+        <string>_CC32E753._googlecast._tcp</string>
         <string>_spotify-connect._tcp</string>
     </array>
     <key>UIApplicationSceneManifest</key>

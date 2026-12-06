@@ -34,7 +34,7 @@ struct SettingsView: View {
                 Toggle("优先使用高码率", isOn: $preferences.highQuality)
                 Picker("交叉淡入淡出", selection: $preferences.crossfadeSeconds) {
                     Text("关闭").tag(0)
-                    ForEach(1...12, id: \.self) { seconds in Text("\(seconds) 秒").tag(seconds) }
+                    ForEach(1...12, id: \.self) { seconds in Text(AppLanguage.format("%lld 秒", Int64(seconds))).tag(seconds) }
                 }
                 .onChange(of: preferences.crossfadeSeconds) { _, _ in model.playback.cancelTransition() }
             }
@@ -83,7 +83,7 @@ struct SettingsView: View {
             }
 
             Section("播放记录") {
-                LabeledContent("本机记录", value: "\(model.history.entries.count) 首")
+                LabeledContent("本机记录", value: AppLanguage.format("%lld 首", Int64(model.history.entries.count)))
                 Button("清除本机播放记录", role: .destructive) {
                     isClearHistoryConfirmationPresented = true
                 }

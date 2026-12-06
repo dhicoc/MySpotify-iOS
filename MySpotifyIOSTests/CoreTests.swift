@@ -2,6 +2,25 @@ import XCTest
 @testable import MySpotifyIOS
 
 final class CoreTests: XCTestCase {
+    func testCastAuthorizationRequiresMatchingPhaseAndSuccessStatus() throws {
+        let info = #"{"type":"getInfoResponse","payload":{"deviceID":"device-1","clientID":"client-1","status":101}}"#
+        XCTAssertEqual(try CastReply.decode(info, expecting: .info)?.get(),
+                       .info(deviceID: "device-1", clientID: "client-1"))
+        XCTAssertNil(CastReply.decode(info, expecting: .authorized))
+        let rejected = #"{"type":"addUserResponse","payload":{"status":202}}"#
+        XCTAssertThrowsError(try CastReply.decode(rejected, expecting: .authorized)?.get())
+        XCTAssertEqual(try CastReply.decode(#"{"type":"addUserResponse","payload":{"status":101}}"#, expecting: .authorized)?.get(),
+                       .authorized)
+    }
+
+    func testDynamicTranslationPreservesArgument() {
+        let appBundle = Bundle(for: PlaybackController.self)
+        let key = "无法连接 %@：%@"
+        let pattern = AppLanguage.text(key, language: "en-GB", bundle: appBundle)
+        XCTAssertEqual(String(format: pattern, "客厅音箱", "HTTP 403"), "Couldn't connect to 客厅音箱: HTTP 403")
+        XCTAssertEqual(AppLanguage.text("唤醒并连接", language: "zh-TW", bundle: appBundle), "喚醒並連線")
+        XCTAssertEqual(AppLanguage.text(key, language: "zh-Hans", bundle: appBundle), key)
+    }
     func testClockFormatting() {
         XCTAssertEqual(TimeInterval(0).clockString, "0:00")
         XCTAssertEqual(TimeInterval(65).clockString, "1:05")

@@ -61,7 +61,7 @@ struct ItemDetailView: View {
         .sheet(isPresented: $isEditingPlaylist, onDismiss: { Task { await load() } }) {
             PlaylistEditorView(playlist: item, tracks: sections.flatMap(\.items))
         }
-        .confirmationDialog("删除歌单“\(title)”？", isPresented: $isDeleteConfirmationPresented, titleVisibility: .visible) {
+        .confirmationDialog(AppLanguage.format("删除歌单“%@”？", title), isPresented: $isDeleteConfirmationPresented, titleVisibility: .visible) {
             Button("删除", role: .destructive) { deletePlaylist() }
         }
     }
@@ -205,7 +205,7 @@ struct ItemDetailView: View {
         Task {
             do {
                 let uri = try await model.api.radio(seedURI: item.uri)
-                path.append(.item(MediaItem(uri: uri, name: "\(item.name) 电台", kind: .playlist)))
+                path.append(.item(MediaItem(uri: uri, name: AppLanguage.format("%@ 电台", item.name), kind: .playlist)))
             } catch {
                 model.globalError = error.localizedDescription
             }

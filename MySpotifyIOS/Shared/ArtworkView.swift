@@ -57,7 +57,7 @@ struct SectionCarousel: View {
                     Button("查看全部") { path.append(.homeSection(uri: section.id, title: section.title)) }
                         .font(.caption)
                 } else if section.totalCount > section.items.count {
-                    Text("共 \(section.totalCount) 项").font(.caption).foregroundStyle(.secondary)
+                    Text(AppLanguage.format("共 %lld 项", Int64(section.totalCount))).font(.caption).foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal)

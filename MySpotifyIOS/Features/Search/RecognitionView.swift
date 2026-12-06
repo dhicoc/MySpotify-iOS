@@ -40,7 +40,7 @@ struct RecognitionView: View {
                 Section("Spotify 版本") {
                     ForEach(tracks) { track in
                         TrackRow(item: track, context: tracks)
-                        NavigationLink("查看 \(track.name)", value: AppRoute.item(track))
+                        NavigationLink(AppLanguage.format("查看 %@", track.name), value: AppRoute.item(track))
                             .font(.caption)
                     }
                 }
@@ -79,7 +79,7 @@ struct RecognitionView: View {
                     let hits = try await model.api.search([title, item.artist ?? ""].joined(separator: " "))
                     if !Task.isCancelled { tracks = hits.flatMap(\.items).filter { $0.kind == .track } }
                 } catch {
-                    if !Task.isCancelled { message = "已识别曲目，Spotify 搜索失败：\(error.localizedDescription)" }
+                    if !Task.isCancelled { message = AppLanguage.format("已识别曲目，Spotify 搜索失败：%@", error.localizedDescription) }
                 }
             case .noMatch:
                 message = "没有匹配到曲目。"
