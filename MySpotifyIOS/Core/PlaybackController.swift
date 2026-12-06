@@ -85,6 +85,12 @@ final class PlaybackController {
         let position: TimeInterval
     }
 
+    #if DEBUG
+    private static var usesUITestPlayerFixture: Bool {
+        ProcessInfo.processInfo.arguments.contains("--uitest-player-fixture")
+    }
+    #endif
+
     enum RepeatMode: String, CaseIterable {
         case off
         case context
@@ -100,9 +106,18 @@ final class PlaybackController {
             self?.apply(snapshot)
         }
         observeMain(native)
-        if let data = UserDefaults.standard.data(forKey: "savedQueue"),
-           let saved = try? JSONDecoder().decode(SavedQueue.self, from: data),
-           let item = saved.queue[safe: saved.index] {
+        var saved = UserDefaults.standard.data(forKey: "savedQueue").flatMap {
+            try? JSONDecoder().decode(SavedQueue.self, from: $0)
+        }
+        #if DEBUG
+        if Self.usesUITestPlayerFixture {
+            saved = SavedQueue(
+                queue: [MediaItem(uri: "spotify:track:ui-test", name: "Player UI Test", durationMilliseconds: 240_000)],
+                index: 0, position: 36
+            )
+        }
+        #endif
+        if let saved, let item = saved.queue[safe: saved.index] {
             queue = saved.queue
             queueIndex = saved.index
             current = item
@@ -759,6 +774,9 @@ final class PlaybackController {
     }
 
     private func persistQueue() {
+        #if DEBUG
+        if Self.usesUITestPlayerFixture { return }
+        #endif
         guard current != nil else { return }
         lastSavedPosition = position
         if let data = try? JSONEncoder().encode(SavedQueue(queue: queue, index: queueIndex, position: position)) {

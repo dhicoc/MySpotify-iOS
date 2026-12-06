@@ -6,7 +6,6 @@ struct AppRootView: View {
     @State private var homePath: [AppRoute] = []
     @State private var searchPath: [AppRoute] = []
     @State private var libraryPath: [AppRoute] = []
-    @State private var isWebPlayerPresented = false
 
     var body: some View {
         @Bindable var bindableModel = model
@@ -43,13 +42,11 @@ struct AppRootView: View {
             .allowsHitTesting(!loggingIn)
             .accessibilityHidden(loggingIn)
 
-            if !isWebPlayerPresented {
-                WebPlayerContainer(webView: webPlayer.webView)
-                    .frame(width: 1, height: 1)
-                    .opacity(0.01)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
+            WebPlayerContainer(webView: webPlayer.webView)
+                .frame(width: 1, height: 1)
+                .opacity(0.01)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             if loggingIn {
                 SpotifyLoginSurface(store: webPlayer.webView.configuration.websiteDataStore,
                                     session: model.session,
@@ -58,18 +55,7 @@ struct AppRootView: View {
         }
         .tint(Color.accentColor)
         .fullScreenCover(isPresented: nowPlayingBinding) {
-            NowPlayingView(showWebPlayer: {
-                model.playback.isNowPlayingPresented = false
-                Task {
-                    try? await Task.sleep(for: .milliseconds(250))
-                    isWebPlayerPresented = true
-                }
-            })
-                .environment(model)
-                .environmentObject(webPlayer)
-        }
-        .fullScreenCover(isPresented: $isWebPlayerPresented) {
-            WebPlayerFullscreenView()
+            NowPlayingView()
                 .environment(model)
                 .environmentObject(webPlayer)
         }
@@ -84,7 +70,6 @@ struct AppRootView: View {
         .onChange(of: loggingIn) { _, presented in
             if presented {
                 model.playback.isNowPlayingPresented = false
-                isWebPlayerPresented = false
             }
         }
         .task(id: model.preferences.connectReceiverEnabled && model.session.isSignedIn ? model.session.accessToken : "") {

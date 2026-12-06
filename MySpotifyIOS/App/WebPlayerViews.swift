@@ -136,14 +136,12 @@ private struct SpotifyLoginWebView: UIViewRepresentable {
     }
 }
 
-struct WebPlayerFullscreenView: View {
+struct FullscreenPlayerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
-    @EnvironmentObject private var webPlayer: WebPlayerBridge
     @State private var subtitles: [LyricsLine] = []
     @State private var showsSubtitles = false
     @State private var hasLoadedSubtitles = false
-    @State private var message: String?
     @AppStorage("videoSubtitleOffsets") private var offsetsData = Data()
 
     private var offsets: [String: Double] {
@@ -159,57 +157,70 @@ struct WebPlayerFullscreenView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            playbackSurface
-                .ignoresSafeArea(edges: .bottom)
-                .overlay(alignment: .bottom) {
-                    if showsSubtitles, (subtitle?.text.isEmpty == false || (hasLoadedSubtitles && subtitles.isEmpty)) {
-                        VStack(spacing: 4) {
-                            if let subtitle {
-                                Text(subtitle.text).bold()
-                                if model.preferences.showTranslations, let translation = subtitle.translation {
-                                    Text(translation).font(.caption)
+        ScrollView {
+            VStack(spacing: 24) {
+                playbackSurface
+                    .aspectRatio(model.playback.playingVideo || model.playback.current?.kind == .episode ? 16.0 / 9.0 : 1,
+                                 contentMode: .fit)
+                    .frame(maxWidth: 600)
+                    .overlay(alignment: .bottom) {
+                        if showsSubtitles, (subtitle?.text.isEmpty == false || (hasLoadedSubtitles && subtitles.isEmpty)) {
+                            VStack(spacing: 4) {
+                                if let subtitle {
+                                    Text(subtitle.text).bold()
+                                    if model.preferences.showTranslations, let translation = subtitle.translation {
+                                        Text(translation).font(.caption)
+                                    }
+                                } else {
+                                    Text("没有可同步的歌词").font(.footnote)
                                 }
-                            } else {
-                                Text("没有可同步的歌词").font(.footnote)
                             }
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(.white)
+                            .padding(8)
+                            .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 8))
+                            .padding(.horizontal)
+                            .padding(.bottom, 12)
+                            .allowsHitTesting(false)
                         }
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.white)
-                        .padding(8)
-                        .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 8))
-                        .padding(.horizontal)
-                        .padding(.bottom, 92)
-                        .allowsHitTesting(false)
                     }
+                    .frame(maxWidth: .infinity)
+                if let current = model.playback.current {
+                    VStack(spacing: 4) {
+                        Text(current.name).font(.title2.bold())
+                        Text(current.subtitle).foregroundStyle(.secondary)
+                    }
+                    .multilineTextAlignment(.center)
+                    PlayerProgressView()
+                    PlayerTransportButtons()
                 }
-                .navigationTitle(model.playback.playingVideo ? "视频播放" : "播放器")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("完成") { dismiss() }
+            }
+            .padding(20)
+        }
+        .accessibilityIdentifier("fullscreen-player")
+        .navigationTitle(model.playback.playingNative && model.playback.playingVideo ? "视频播放" : "播放器")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("完成") { dismiss() }
+                    .accessibilityIdentifier("fullscreen-player-done")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    if model.playback.playingNative && model.playback.playingVideo {
+                        Button("切换到音频") { model.playback.switchVideo(false) }
+                    } else if model.playback.canWatchMusicVideo || (model.playback.playingNative && model.playback.videoAvailable) {
+                        Button("切换到视频") { model.playback.switchVideo(true) }
+                            .disabled(model.playback.isPreparing)
                     }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
-                            if model.playback.playingNative {
-                                if model.playback.playingVideo {
-                                    Button("切换到音频") { model.playback.switchVideo(false) }
-                                } else if model.playback.videoAvailable {
-                                    Button("切换到视频") { model.playback.switchVideo(true) }
-                                }
-                            } else {
-                                Button("切换到视频") { switchMedia(true) }
-                                Button("切换到音频") { switchMedia(false) }
-                            }
-                            Toggle("显示同步歌词", isOn: $showsSubtitles)
-                            if showsSubtitles, !subtitles.isEmpty {
-                                Button("字幕提前 0.5 秒") { setOffset(offset + 0.5) }
-                                Button("字幕延后 0.5 秒") { setOffset(offset - 0.5) }
-                                Button("重置字幕偏移") { setOffset(0) }
-                            }
-                        } label: { Image(systemName: "ellipsis.circle") }
+                    Toggle("显示同步歌词", isOn: $showsSubtitles)
+                    if showsSubtitles, !subtitles.isEmpty {
+                        Button("字幕提前 0.5 秒") { setOffset(offset + 0.5) }
+                        Button("字幕延后 0.5 秒") { setOffset(offset - 0.5) }
+                        Button("重置字幕偏移") { setOffset(0) }
                     }
-                }
+                } label: { Image(systemName: "ellipsis.circle") }
+            }
         }
         .task(id: showsSubtitles ? model.playback.current?.uri : nil) {
             subtitles = []
@@ -221,30 +232,18 @@ struct WebPlayerFullscreenView: View {
                 hasLoadedSubtitles = true
             }
         }
-        .alert("播放模式", isPresented: Binding(
-            get: { message != nil }, set: { if !$0 { message = nil } }
-        )) {
-            Button("确定") { message = nil }
-        } message: { Text(message ?? "") }
     }
 
     @ViewBuilder
     private var playbackSurface: some View {
         if model.playback.isPreparing {
             ProgressView("正在准备媒体…").frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if model.playback.playingNative {
-            VideoPlayer(player: model.playback.nativePlayer)
+        } else if model.playback.playingNative && model.playback.playingVideo {
+            InlineVideoSurface(player: model.playback.nativePlayer)
                 .background(.black)
         } else {
-            WebPlayerContainer(webView: webPlayer.webView)
-        }
-    }
-
-    private func switchMedia(_ video: Bool) {
-        Task {
-            if !(await webPlayer.switchMedia(toVideo: video)) {
-                message = "当前 Spotify 页面没有提供这个切换选项。"
-            }
+            ArtworkView(url: model.playback.current?.imageURL, cornerRadius: 16,
+                        kind: model.playback.current?.kind ?? .track)
         }
     }
 
@@ -256,3 +255,26 @@ struct WebPlayerFullscreenView: View {
     }
 }
 
+private struct InlineVideoSurface: UIViewRepresentable {
+    let player: AVPlayer
+
+    final class PlayerView: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    }
+
+    func makeUIView(context: Context) -> PlayerView {
+        let view = PlayerView()
+        view.playerLayer.videoGravity = .resizeAspect
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: PlayerView, context: Context) {
+        if view.playerLayer.player !== player { view.playerLayer.player = player }
+    }
+
+    static func dismantleUIView(_ view: PlayerView, coordinator: ()) {
+        view.playerLayer.player = nil
+    }
+}

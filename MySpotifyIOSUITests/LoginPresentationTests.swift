@@ -2,6 +2,36 @@ import XCTest
 
 final class LoginPresentationTests: XCTestCase {
     @MainActor
+    func testExpandingPausedAudioAllowsSwipeAndReturnsToNowPlaying() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments.append("--uitest-player-fixture")
+        app.launch()
+
+        let miniPlayer = app.descendants(matching: .any)["mini-player-open"].firstMatch
+        XCTAssertTrue(miniPlayer.waitForExistence(timeout: 15))
+        miniPlayer.tap()
+
+        let expand = app.buttons["now-playing-expand"]
+        XCTAssertTrue(expand.waitForExistence(timeout: 5))
+        for position in [0.5, 0.75] {
+            expand.tap()
+            let fullscreen = app.scrollViews["fullscreen-player"]
+            XCTAssertTrue(fullscreen.waitForExistence(timeout: 5))
+            fullscreen.swipeUp()
+            fullscreen.swipeDown()
+            XCTAssertEqual(app.state, .runningForeground)
+            let progress = fullscreen.sliders["player-progress"]
+            XCTAssertTrue(progress.exists)
+            let previousValue = progress.value as? String
+            progress.adjust(toNormalizedSliderPosition: position)
+            XCTAssertNotEqual(progress.value as? String, previousValue)
+            app.buttons["fullscreen-player-done"].tap()
+            XCTAssertTrue(expand.waitForExistence(timeout: 5))
+        }
+    }
+
+    @MainActor
     func testOpeningAndClosingLoginKeepsLibraryAvailable() async throws {
         continueAfterFailure = false
         let app = XCUIApplication()

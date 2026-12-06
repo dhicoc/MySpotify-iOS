@@ -24,6 +24,9 @@ struct MiniPlayerView: View {
                     }
                     .contentShape(Rectangle())
                     .onTapGesture { model.playback.isNowPlayingPresented = true }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityIdentifier("mini-player-open")
                     Spacer()
                     Button { model.playback.togglePlayPause() } label: {
                         Image(systemName: model.playback.isPlaying ? "pause.fill" : "play.fill")
@@ -50,8 +53,7 @@ struct NowPlayingView: View {
     @Environment(AppModel.self) private var model
     @State private var pane: PlayerPane = .lyrics
     @State private var isDevicesPresented = false
-    @State private var seekPosition: Double?
-    let showWebPlayer: () -> Void
+    @State private var showsFullscreenPlayer = false
 
     enum PlayerPane: String, CaseIterable, Identifiable {
         case lyrics = "歌词"
@@ -68,8 +70,8 @@ struct NowPlayingView: View {
                     VStack(spacing: 24) {
                         artwork
                         metadata
-                        progress
-                        controls
+                        PlayerProgressView()
+                        PlayerTransportButtons()
                         secondaryControls
                         sleepTimerControl
                         Picker("面板", selection: $pane) {
@@ -96,9 +98,17 @@ struct NowPlayingView: View {
                     Button { dismiss() } label: { Image(systemName: "chevron.down") }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: showWebPlayer) { Image(systemName: "arrow.up.left.and.arrow.down.right") }
+                    Button {
+                        showsFullscreenPlayer = true
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    }
                     .accessibilityLabel("打开全屏播放器")
+                    .accessibilityIdentifier("now-playing-expand")
                 }
+            }
+            .navigationDestination(isPresented: $showsFullscreenPlayer) {
+                FullscreenPlayerView()
             }
             .sheet(isPresented: $isDevicesPresented) { DevicesView() }
         }
@@ -130,7 +140,7 @@ struct NowPlayingView: View {
             if model.playback.canWatchMusicVideo {
                 Button {
                     if !model.playback.playingVideo { model.playback.switchVideo(true) }
-                    showWebPlayer()
+                    showsFullscreenPlayer = true
                 } label: {
                     Label("看 MV", systemImage: "play.rectangle.fill")
                 }
@@ -143,39 +153,6 @@ struct NowPlayingView: View {
             if model.playback.isPreparing { ProgressView("正在准备媒体…").controlSize(.small) }
         }
         .padding(.horizontal)
-    }
-
-    private var progress: some View {
-        VStack(spacing: 2) {
-            Slider(value: progressBinding, in: 0...max(1, model.playback.duration), onEditingChanged: { editing in
-                if editing {
-                    seekPosition = model.playback.position
-                } else if let seekPosition {
-                    model.playback.seek(to: seekPosition)
-                    self.seekPosition = nil
-                }
-            })
-            HStack {
-                Text((seekPosition ?? model.playback.position).clockString)
-                Spacer()
-                Text(model.playback.duration.clockString)
-            }
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 24)
-    }
-
-    private var controls: some View {
-        HStack(spacing: 42) {
-            Button { model.playback.playPrevious() } label: { Image(systemName: "backward.end.fill").font(.title) }
-            Button { model.playback.togglePlayPause() } label: {
-                Image(systemName: model.playback.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                    .font(.system(size: 66))
-            }
-            Button { model.playback.playNext() } label: { Image(systemName: "forward.end.fill").font(.title) }
-        }
-        .buttonStyle(.plain)
     }
 
     private var secondaryControls: some View {
@@ -241,6 +218,34 @@ struct NowPlayingView: View {
         }
         .disabled(model.playback.current == nil)
     }
+}
+
+struct PlayerProgressView: View {
+    @Environment(AppModel.self) private var model
+    @State private var seekPosition: Double?
+
+    var body: some View {
+        VStack(spacing: 2) {
+            Slider(value: progressBinding, in: 0...max(1, model.playback.duration), onEditingChanged: { editing in
+                if editing {
+                    seekPosition = model.playback.position
+                } else if let seekPosition {
+                    model.playback.seek(to: seekPosition)
+                    self.seekPosition = nil
+                }
+            })
+            .accessibilityIdentifier("player-progress")
+            HStack {
+                Text((seekPosition ?? model.playback.position).clockString)
+                Spacer()
+                Text(model.playback.duration.clockString)
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 24)
+        .onChange(of: model.playback.current?.uri) { _, _ in seekPosition = nil }
+    }
 
     private var progressBinding: Binding<Double> {
         Binding(
@@ -250,6 +255,22 @@ struct NowPlayingView: View {
                 else { seekPosition = value }
             }
         )
+    }
+}
+
+struct PlayerTransportButtons: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 42) {
+            Button { model.playback.playPrevious() } label: { Image(systemName: "backward.end.fill").font(.title) }
+            Button { model.playback.togglePlayPause() } label: {
+                Image(systemName: model.playback.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                    .font(.system(size: 66))
+            }
+            Button { model.playback.playNext() } label: { Image(systemName: "forward.end.fill").font(.title) }
+        }
+        .buttonStyle(.plain)
     }
 }
 
