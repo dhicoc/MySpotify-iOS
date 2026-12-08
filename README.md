@@ -2,7 +2,11 @@
 
 基于 [margbug01/MySpotify](https://github.com/margbug01/MySpotify) 的 iOS 移植。项目采用 SwiftUI、WebKit 登录会话、AVPlayer、系统 FairPlay 以及上游的目录和歌词接口。
 
-## 0.5.3 功能概览
+## 下载
+
+前往 [GitHub Releases](https://github.com/dhicoc/MySpotify-iOS/releases/latest) 下载当前版本。iPhone 和 iPad 使用 `MySpotify-iOS-unsigned.ipa`，最低系统为 iOS 17，安装前需使用自己的签名配置。macOS 上的 iOS 模拟器使用 `MySpotify-iOS-Simulator.zip`。发布页同时提供 SHA-256 校验文件和对应版本源码。
+
+## 功能概览
 
 - Spotify 官方网页登录、匿名访客身份捕获、Keychain 会话保存和退出登录。
 - 首页推荐、每日推荐、排行榜、浏览分类、分类搜索及历史、资料库分页和前台刷新、最近播放和本机听歌统计。
@@ -78,11 +82,11 @@ MySpotifyIOS/Core         身份、API、JSON 映射、播放、歌词、设置�
 MySpotifyIOS/Features     首页、搜索、资料库、详情、播放器、设置
 MySpotifyIOS/Shared       通用卡片、封面、歌曲行和加载状态
 MySpotifyIOSTests         解析和领域逻辑测试
+MySpotifyIOSUITests       登录和全屏播放器界面回归
 .github/workflows         无签名与签名构建流水线
-upstream-main             本次迁移使用的上游源码快照
 ```
 
 ## 许可
 
-本项目继承上游 AGPL-3.0 许可，详见 `LICENSE`。Spotify 内部接口的 operation hash 来自本项目内保存的上游源码快照。
+本项目继承上游 AGPL-3.0 许可，详见 [LICENSE](LICENSE)。本项目是非官方客户端，与 Spotify 无隶属关系。
 
